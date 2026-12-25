@@ -451,12 +451,12 @@ export function evaluatePredictiveForecast(params: {
     // If the historically best profile is currently OFFLINE in live radio check, pick best alternate eSIM
     const recTransportId = esimIdToTransportId(recommendedEsimId);
     const recLink = transports.find((t) => t.id === recTransportId);
-    if (!recLink || recLink.id === 'satellite-leo' || recLink.id === 'local-mesh') {
+    if (!recLink || recLink.validationState === 'OFFLINE' || recLink.id === 'satellite-leo' || recLink.id === 'local-mesh') {
       const altProfile = ESIM_PROFILES.find((p) => {
         const t = transports.find((x) => x.id === p.linkedTransportId);
         return p.id !== activeEsimId && t && t.validationState !== 'OFFLINE';
       });
-      if (altProfile) recommendedEsimId = altProfile.id;
+      recommendedEsimId = altProfile?.id ?? null;
     }
 
     const finalTransportId = esimIdToTransportId(recommendedEsimId);
@@ -478,6 +478,9 @@ export function evaluatePredictiveForecast(params: {
     if (travCount === 0) {
       action = 'no-history';
       rationale = `No recorded transitions for ${fromWp.mileLabel} → ${targetWp.mileLabel}. Using terrain prior (${targetWp.coverageQuality}) until field samples accumulate.`;
+    } else if (!recommendedEsimId) {
+      action = 'standby';
+      rationale = 'No available alternate simulated profile; do not warm attach.';
     } else if (riskScorePct >= config.riskThresholdPct && confidencePct >= config.minConfidencePct) {
       if (activeMatches) {
         action = 'active-matches';

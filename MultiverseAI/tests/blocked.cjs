@@ -1,0 +1,10 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync('app/src/main/assets/index.html','utf8');
+const code=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const ctx=vm.createContext({navigator:{onLine:true}});
+vm.runInContext(code.slice(code.indexOf('function eligibleNetworks('),code.indexOf('function make(')),ctx);
+const cell={id:'c',name:'Cellular',active:true,validated:true,blocked:true,down:50000};
+assert.equal(ctx.eligibleNetworks([cell]).length,0,'A validated but blocked route is not usable');
+const vpn={id:'v',name:'VPN',active:true,validated:true,blocked:true};
+assert.equal(ctx.eligibleNetworks([{...cell,active:false,blocked:false},vpn]).length,0,'Blocked VPN must not fall back around VPN');
+console.log('PASS blocked-default and VPN guard');

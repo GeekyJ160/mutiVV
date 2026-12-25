@@ -1,6 +1,6 @@
 {
   "name": "Multiverse AI",
-  "description": "Night-cab network continuity console coordinating Smart Connect, Universal eSIM, Satellite Bridge, Community Mesh, GuardianOS safety alerts, and live Gemini Network AI diagnostics.",
+  "description": "Night-cab network continuity console coordinating Smart Connect, Universal eSIM, Satellite Bridge, Community Mesh, GuardianOS safety alerts, and OpenAI Network AI diagnostics.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

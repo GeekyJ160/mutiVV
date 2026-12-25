@@ -23,7 +23,7 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-[#1E293B] bg-[#07090E]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-4 py-3 md:px-6">
+      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 md:gap-8 px-3 py-3 md:px-6">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
@@ -67,7 +67,7 @@ export function TopBar({
               : 'bg-[#161D2B] text-[#EEF2F7] border border-[#2C3B52] hover:border-amber-500/70'
           }`}
         >
-          Alert Queue
+          Demo Alerts
           {pendingAlertCount > 0 && (
             <span className="ml-2 font-mono tabular-nums">{pendingAlertCount}</span>
           )}

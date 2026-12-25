@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { AlertTriangle, Camera, Download, ExternalLink, Globe, Send, Sliders, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Camera, Download, ExternalLink, Send, Sliders, Sparkles } from 'lucide-react';
 import type {
   AiChatTurn,
   AiDiagnosticResult,
@@ -11,6 +11,7 @@ import type {
   TelemetrySnapshot,
 } from '../types/multiverse';
 import { exportEventsCsv, exportFullDiagnosticsJson } from '../utils/exportReports';
+import { answerOffline, diagnoseOffline } from '../utils/offlineDiagnostics';
 
 interface NetworkAiViewProps {
   corridorName: string;
@@ -61,32 +62,28 @@ export function NetworkAiView({
   const [appliedReportId, setAppliedReportId] = useState<string | null>(null);
 
   const [question, setQuestion] = useState('');
-  const [useSearch, setUseSearch] = useState(true);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
+
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/ai/status')
+      .then((r) => r.json())
+      .then((d) => { if (!cancelled) setAiConfigured(Boolean(d?.configured)); })
+      .catch(() => { if (!cancelled) setAiConfigured(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   const latestReport = aiReports[0] ?? null;
 
   const handleAnalyzeNow = async (existingSnapshot?: TelemetrySnapshot) => {
     setDiagError(null);
     setDiagnosing(true);
-    try {
-      const snap = existingSnapshot ?? onCaptureSnapshot();
-      const response = await fetch('/api/ai/diagnose', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          snapshot: snap,
-          policyWeights: currentPolicyWeights,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || 'Network AI diagnosis failed.');
-      }
-
-      const d = data.diagnosis;
-      const report: AiDiagnosticResult = {
+    const snap = existingSnapshot ?? onCaptureSnapshot();
+    const saveDiagnosis = (d: Omit<AiDiagnosticResult, 'id' | 'snapshotId' | 'createdAt' | 'corridorName'>) => {
+      onSaveReport({
         id: `rep-${Date.now()}`,
         snapshotId: snap.id,
         createdAt: nowTime(),
@@ -100,10 +97,33 @@ export function NetworkAiView({
         guardianOsGuidance: d.guardianOsGuidance,
         hardwareConstraints: d.hardwareConstraints ?? [],
         actionSteps: d.actionSteps ?? [],
-      };
-      onSaveReport(report);
+      });
+    };
+    if (aiConfigured === false) {
+      saveDiagnosis(diagnoseOffline(snap, currentPolicyWeights));
+      setDiagnosing(false);
+      return;
+    }
+    try {
+      const response = await fetch('/api/ai/diagnose', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          snapshot: snap,
+          policyWeights: currentPolicyWeights,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || 'Network AI diagnosis failed.');
+      }
+
+      saveDiagnosis(data.diagnosis);
     } catch (err) {
-      setDiagError(err instanceof Error ? err.message : 'Unable to reach Gemini Network AI endpoint.');
+      saveDiagnosis(diagnoseOffline(snap, currentPolicyWeights));
+      setDiagError(
+        `${err instanceof Error ? err.message : 'Unable to reach Network AI endpoint.'} Showing offline rules-based analysis instead.`,
+      );
     } finally {
       setDiagnosing(false);
     }
@@ -125,6 +145,17 @@ export function NetworkAiView({
     };
     onAppendChat([userTurn]);
 
+    if (aiConfigured === false) {
+      onAppendChat([{
+        id: `chat-a-${Date.now()}`,
+        role: 'assistant',
+        text: answerOffline(cleanQ, snapshots[0] ?? null),
+        timestamp: nowTime(),
+        sources: [],
+      }]);
+      setAsking(false);
+      return;
+    }
     try {
       const response = await fetch('/api/ai/ask', {
         method: 'POST',
@@ -133,7 +164,6 @@ export function NetworkAiView({
           question: cleanQ,
           snapshot: snapshots[0] ?? null,
           history: aiChat.slice(-6),
-          useSearch,
         }),
       });
       const data = await response.json();
@@ -150,7 +180,16 @@ export function NetworkAiView({
         },
       ]);
     } catch (err) {
-      setAskError(err instanceof Error ? err.message : 'Unable to reach Gemini Network AI endpoint.');
+      onAppendChat([{
+        id: `chat-a-${Date.now()}`,
+        role: 'assistant',
+        text: answerOffline(cleanQ, snapshots[0] ?? null),
+        timestamp: nowTime(),
+        sources: [],
+      }]);
+      setAskError(
+        `${err instanceof Error ? err.message : 'Unable to reach Network AI endpoint.'} Answered with offline rules instead.`,
+      );
     } finally {
       setAsking(false);
     }
@@ -167,13 +206,13 @@ export function NetworkAiView({
       <div className="flex flex-col gap-3 border-b border-[#1E293B] pb-5 md:flex-row md:items-end md:justify-between">
         <div>
           <p className="text-xs text-[#8A96A8]">
-            Network AI · Live Gemini outage diagnostics &amp; policy tuning
+            Network AI · OpenAI when configured · offline rules fallback · simulated data
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#EEF2F7] md:text-3xl">
             Diagnostics &amp; Coverage Gap Analysis
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-[#8A96A8]">
-            Capture a live telemetry snapshot to diagnose outages, forecast upcoming dead zones, and get realistic switching weights grounded in carrier and OS limits.
+            Analyze a simulated telemetry snapshot for modeled outages, budget exposure, and switching policy. This is not a live coverage forecast or carrier control.
           </p>
         </div>
 
@@ -226,11 +265,21 @@ export function NetworkAiView({
         </div>
       </div>
 
+      {aiConfigured === false && (
+        <div role="alert" className="border border-amber-500/60 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
+          <div>
+            <p className="font-medium text-amber-300">OpenAI offline — using local rules</p>
+            <p className="mt-0.5 text-amber-200/90">Diagnostics still work with offline rules. Set OPENAI_API_KEY in the server .env file and restart the server to enable OpenAI diagnostics.</p>
+          </div>
+        </div>
+      )}
+
       {diagError && (
         <div role="alert" className="border border-red-500/60 bg-red-500/10 px-4 py-3 text-xs text-red-200 flex items-start gap-2.5">
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-red-400" />
           <div>
-            <p className="font-medium text-red-300">Live diagnostic request failed</p>
+            <p className="font-medium text-red-300">OpenAI request failed — offline fallback used</p>
             <p className="mt-0.5 text-red-200/90">{diagError}</p>
           </div>
         </div>
@@ -349,7 +398,7 @@ export function NetworkAiView({
                 No diagnostic report yet
               </h2>
               <p className="mx-auto max-w-md text-xs leading-relaxed text-[#8A96A8]">
-                Click Analyze with Network AI to capture the live corridor state, ConnectivityManager events, and GuardianOS queue status for live root-cause analysis.
+                Click Analyze to capture the simulated corridor state and fictional GuardianOS queue for OpenAI or local rule-based analysis.
               </p>
             </div>
           )}
@@ -412,22 +461,10 @@ export function NetworkAiView({
                 Field Diagnostics Thread
               </h2>
               <p className="text-[11px] text-[#8A96A8]">
-                Grounded in captured telemetry {useSearch ? '· Live web search on' : '· Telemetry only'}
+                Simulated telemetry only · No live web access
               </p>
             </div>
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setUseSearch((s) => !s)}
-                className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                  useSearch
-                    ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-300'
-                    : 'border-[#1E293B] bg-[#101520] text-[#8A96A8]'
-                }`}
-              >
-                <Globe className="h-3 w-3" />
-                Web Search {useSearch ? 'On' : 'Off'}
-              </button>
               {aiChat.length > 0 && (
                 <button
                   type="button"
@@ -443,12 +480,12 @@ export function NetworkAiView({
           <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
             {aiChat.length === 0 ? (
               <div className="space-y-3 text-xs text-[#8A96A8]">
-                <p>Ask practical questions about switching, live carrier status, MVNO planning, or dead-zone recovery.</p>
+                <p>Ask about simulated switching, carrier requirements, MVNO planning, or continuity. Answers use simulated telemetry only — no live data lookup.</p>
                 <div className="space-y-2">
                   {[
-                    'Latest T-Satellite Starlink coverage and pricing updates',
-                    'Current I-80 Donner Pass road advisories and conditions',
-                    'Open5GS vs Magma private LTE core status for fleet yards',
+                    'What are the real limits of direct-to-cell satellite fallback in a steel cab?',
+                    'How should hysteresis margins be tuned for a mountain corridor?',
+                    'Open5GS vs Magma private LTE core tradeoffs for fleet yards',
                     'How should GuardianOS retry an emergency alert without false delivery?',
                   ].map((prompt) => (
                     <button
