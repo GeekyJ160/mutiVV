@@ -3,6 +3,12 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  AiError,
+  OPENAI_TIMEOUT_MS,
+  callOpenAi as callOpenAiClient,
+  type ChatMessage,
+} from './server/openai.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,25 +18,14 @@ const app = express();
 app.use(express.json({ limit: '512kb' }));
 
 // --- OpenAI (server-side only; the key never reaches the browser) ---
-// Plain fetch instead of the `openai` SDK: one endpoint, no extra dependency
-// to keep updated, and the request/response shapes are stable.
+// The fetch itself lives in server/openai.ts so its timeout behavior
+// (deadline spans headers + body) is unit-testable with a mock fetch.
 const OPENAI_MODEL = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
-const OPENAI_TIMEOUT_MS = 30_000;
 const AI_PAYLOAD_MAX_BYTES = 64 * 1024;
 
 function openAiKey(): string | null {
   const key = process.env.OPENAI_API_KEY?.trim();
   return key ? key : null;
-}
-
-class AiError extends Error {
-  status: number;
-  code: string;
-  constructor(status: number, code: string, message: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
 }
 
 function requireOpenAiKey(): string {
@@ -73,74 +68,13 @@ function assertPayloadSize(body: unknown) {
   }
 }
 
-interface ChatMessage {
-  role: 'system' | 'user';
-  content: string;
-}
-
 async function callOpenAi(messages: ChatMessage[], jsonSchema?: object): Promise<string> {
-  const apiKey = requireOpenAiKey();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
-  let response: globalThis.Response;
-  try {
-    response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: OPENAI_MODEL,
-        messages,
-        ...(jsonSchema
-          ? {
-              response_format: {
-                type: 'json_schema',
-                json_schema: { name: 'network_diagnosis', strict: true, schema: jsonSchema },
-              },
-            }
-          : {}),
-      }),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new AiError(504, 'ai_timeout', `OpenAI did not respond within ${OPENAI_TIMEOUT_MS / 1000}s. Try again.`);
-    }
-    throw new AiError(502, 'ai_unreachable', 'Could not reach the OpenAI API. Check the server connection and try again.');
-  } finally {
-    clearTimeout(timer);
-  }
-
-  if (!response.ok) {
-    // Read the error body for the status mapping only; never echo it raw —
-    // it can contain account details. Status-based messages stay honest.
-    await response.text().catch(() => '');
-    if (response.status === 401 || response.status === 403) {
-      throw new AiError(502, 'ai_key_rejected', 'OpenAI rejected the API key. Verify OPENAI_API_KEY in the server .env file.');
-    }
-    if (response.status === 429) {
-      throw new AiError(429, 'ai_rate_limited', 'OpenAI rate limit or quota reached. Wait a moment or check your OpenAI billing/usage limits.');
-    }
-    if (response.status === 404) {
-      throw new AiError(502, 'ai_model_not_found', `OpenAI model "${OPENAI_MODEL}" was not found for this key. Set OPENAI_MODEL in .env to a model your account can use.`);
-    }
-    throw new AiError(502, 'ai_upstream_error', `OpenAI request failed (HTTP ${response.status}). Try again.`);
-  }
-
-  const data = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string | null; refusal?: string | null } }>;
-  };
-  const message = data.choices?.[0]?.message;
-  if (message?.refusal) {
-    throw new AiError(502, 'ai_refusal', 'The model declined to answer this request.');
-  }
-  const text = message?.content?.trim();
-  if (!text) {
-    throw new AiError(502, 'ai_empty', 'OpenAI returned an empty reply. Please try again.');
-  }
-  return text;
+  return callOpenAiClient(messages, {
+    apiKey: requireOpenAiKey(),
+    model: OPENAI_MODEL,
+    timeoutMs: OPENAI_TIMEOUT_MS,
+    jsonSchema,
+  });
 }
 
 function handleAiError(res: Response, error: unknown) {
