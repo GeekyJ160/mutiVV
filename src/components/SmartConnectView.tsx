@@ -190,7 +190,7 @@ export function SmartConnectView({
             One intelligent network. Multiple ways to connect.
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-[#8A96A8]">
-            Choose between authorized cellular, Wi-Fi, private yard core, and satellite links with anti-flap hysteresis and live route dead-zone playback.
+            Choose between authorized cellular, Wi-Fi, private yard core, and satellite links with anti-flap hysteresis and simulated route dead-zone playback.
           </p>
         </div>
 
@@ -226,7 +226,7 @@ export function SmartConnectView({
         </div>
       </div>
 
-      <BrowserLinkProbe />
+      {!(window as Window & { MultiverseConsole?: unknown }).MultiverseConsole && <BrowserLinkProbe />}
 
       {/* Real Route Dead-Zone Playback Strip */}
       <section className="border border-[#1E293B] bg-[#0B0E17] p-4 space-y-3">
@@ -572,11 +572,11 @@ export function SmartConnectView({
           <div
             role="tablist"
             aria-label="Smart Connect workspace sections"
-            className="flex items-center gap-6 border-b border-[#1E293B]"
+            className="flex items-center gap-3 sm:gap-6 overflow-x-auto border-b border-[#1E293B]"
           >
             {(
               [
-                { id: 'telemetry', label: 'Live Telemetry' },
+                { id: 'telemetry', label: 'Demo Telemetry' },
                 { id: 'tuning', label: 'Hysteresis & Predictive' },
                 {
                   id: 'fleet',

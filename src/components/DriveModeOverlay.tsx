@@ -77,8 +77,8 @@ export function DriveModeOverlay({
     onCheckInSafe();
     flash(
       internetAvailable
-        ? 'Safe check-in acknowledged by dispatch.'
-        : 'Offline — check-in held honestly in retry queue.'
+        ? 'Simulation: check-in acknowledged in model only.'
+        : 'Simulation: check-in queued. Nothing was sent.'
     );
   };
 
@@ -90,10 +90,10 @@ export function DriveModeOverlay({
     });
     flash(
       internetAvailable
-        ? 'Emergency alert acknowledged over validated uplink.'
+        ? 'Simulation: modeled acknowledgment. No real alert sent.'
         : satelliteSmsReady
-        ? 'Emergency SMS routed via satellite window.'
-        : 'No uplink — alert queued locally & relayed over mesh if peers reachable.'
+        ? 'Simulation: modeled satellite SMS. No real message sent.'
+        : 'Simulation: alert queued in model. Nothing was sent.'
     );
   };
 
@@ -101,14 +101,14 @@ export function DriveModeOverlay({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Simplified Drive Mode"
-      className="fixed inset-0 z-50 flex flex-col justify-between bg-[#05070B] p-5 md:p-8"
+      aria-label="Simulated Drive Mode"
+      className="fixed inset-0 z-50 flex flex-col justify-between overflow-y-auto bg-[#05070B] p-5 md:p-8"
     >
       {/* Minimal top strip */}
       <div className="flex items-center justify-between gap-4 border-b border-[#1E293B] pb-4">
         <div className="min-w-0">
           <p className="font-display text-lg font-bold text-[#EEF2F7] truncate">
-            {activeCorridor.name}
+            SIMULATION · {activeCorridor.name}
           </p>
           <p className="font-mono text-xs text-[#8A96A8] tabular-nums">
             {activeWaypoint.mileLabel} · {activeWaypoint.landmark}
@@ -186,7 +186,7 @@ export function DriveModeOverlay({
           className="inline-flex min-h-[56px] items-center justify-center gap-2 rounded-sm bg-emerald-600 px-5 py-3 text-sm font-semibold text-[#EEF2F7] hover:bg-emerald-500 cursor-pointer transition-colors"
         >
           <CheckCircle2 className="h-5 w-5" />
-          Check In Safe
+          Test Check-In
         </button>
         <button
           type="button"
@@ -202,7 +202,7 @@ export function DriveModeOverlay({
           className="inline-flex min-h-[56px] items-center justify-center gap-2 rounded-sm bg-red-600 px-5 py-3 text-sm font-semibold text-[#EEF2F7] hover:bg-red-500 cursor-pointer transition-colors"
         >
           <ShieldAlert className="h-5 w-5" />
-          Emergency Alert
+          Test Alert
         </button>
       </div>
     </div>

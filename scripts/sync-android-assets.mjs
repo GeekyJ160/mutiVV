@@ -1,0 +1,11 @@
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+const root=fileURLToPath(new URL('../',import.meta.url));
+const dist=resolve(root,'dist');
+const target=resolve(root,'MultiverseAI/app/src/main/assets/console');
+if(!existsSync(resolve(dist,'index.html'))) throw new Error('Run npm run build first.');
+rmSync(target,{recursive:true,force:true});
+mkdirSync(target,{recursive:true});
+cpSync(dist,target,{recursive:true});
+console.log('Copied the compiled offline console into Android assets.');

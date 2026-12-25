@@ -1,3 +1,4 @@
+import { ObservedDevice } from './components/ObservedDevice';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -29,6 +30,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#07090E] text-[#EEF2F7]">
+      <div role="status" className="px-4 py-2 text-center bg-amber-950 text-amber-100 text-xs font-bold">SIMULATION LAB · fictional routes, fleet, budgets, switches and alerts · no real dispatch · use only while parked</div>
+      <ObservedDevice />
       <TopBar
         activeView={activeView}
         onSelectView={setActiveView}

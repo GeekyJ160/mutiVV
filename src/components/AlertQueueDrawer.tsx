@@ -109,7 +109,7 @@ export function AlertQueueDrawer({
         <div className="flex items-start justify-between gap-4 border-b border-[#1E293B] px-5 py-4">
           <div>
             <h2 className="font-display text-lg font-semibold text-[#EEF2F7]">
-              GuardianOS Alert Queue
+              GuardianOS Demo Alert Queue
             </h2>
             <p className="mt-0.5 text-xs text-[#8A96A8]">
               {internetAvailable

@@ -1,0 +1,22 @@
+# Multiverse AI Unified v0.3.0
+Development/testing APK, built 2026-12-25. Original web console base GeekyJ160/mutiVV commit b1659f18da6664c7b4309e306355734a82131bc3; earlier Android v0.2 mesh source from user's Library. Neither source repository was modified remotely.
+
+## Install
+- Android 8.0+; package com.multiverse.connect.unified, distinct from com.multiverse.connect. It installs alongside the original app, not as an in-place upgrade. Existing encrypted drafts remain in the old app; no automatic migration or uninstall.
+- This is development-signed, not a Play Store release. Android may request permission to install an app from the chosen file viewer. Only install this APK if you trust the source.
+- Open LIVE DEVICE to see OS-reported network paths, default connection validation, blocked state on supported Android systems, metering and estimated link bandwidth. User-initiated HTTPS HEAD probe is only for the current default validated route, to example.com; this is endpoint reachability, not speed or delivery.
+- Open SIMULATION LAB for full mutiVV console: Smart Connect, route scenario playback, hysteresis and predictive warm attach, fleet units, demo eSIM budget, Satellite, demo Mesh, demo Guardians, alert queue, large drive mode, offline rule-based diagnostics, export. The phone status strip is separate from simulated data. Use while parked. No actual carrier switching, eSIM activation, satellite messaging, multi-hop forwarding, live fleet, or remote emergency delivery; no Gemini/cloud or API key embedded. Simulator reports are prefixed SIMULATION and stored via system file picker. Do not enter real sensitive content in the simulator.
+- LIVE DEVICE Mesh: system-pair two consenting Android phones via Bluetooth settings, open app on both, grant Nearby devices on Android 12+, host on one, enter private invite on the other, and exchange two fictional test messages. Acknowledged means peer app received it, not a person. Lab switching/backgrounding ends mesh. No Internet access over mesh; no automatic alert forwarding. Local encrypted continuity draft can be manually shared with a selected app, delivery unconfirmed.
+
+## Verification
+Passed: TS typecheck, production Vite bundle, 3 rule/forecast tests, browser UI tests with a mocked Android bridge and APK-style CSP for the offline simulation lab, original Android UI browser tests with mocked Android bridge, blocked/VPN guard, existing ranking/continuity logic, Java mesh protocol (random invites, mutual auth, encrypted UTF-8 exchange, ACK, rejection of wrong invite/tampering/replay, bounds), Java compilation, DEX, resources, zip alignment, signature v2/v3 verification. Browser tests exercised the actual frontend, not a physical Android WebView. No external request in the simulator browser test. Physical handset install/permissions, WebView loading, real radio callbacks/probe, Android document picker export, two-phone Bluetooth and app lifecycle still need testing. No proof of network service/coverage or emergency delivery.
+APK SHA-256: 61a0a6fcde8a3d85c7d13a13a4353b49a63f79b99743158269d2fd738a35b9c3.
+
+## Rebuild (free tools)
+The repository contains original React console source plus modifications and lockfile, Android Java code, and test scripts. Generated assets are not checked in. No keystore, API secrets or node_modules.
+1. Install Node 24 and npm, Java, Android SDK platform 34/build-tools and ECJ compiler jar.
+2. From the repository root: npm ci; npm run lint; npm test; npm run android:assets. This generates and syncs local console assets.
+3. The Android project is located in MultiverseAI/.
+4. From MultiverseAI: node tests/logic.cjs; node tests/blocked.cjs. Optional browser tests: install Playwright and Chromium locally; CHROME_PATH pointing to its executable and NODE_PATH to Playwright module location, then node tests/ui.cjs and from repository root node tests/console-ui.cjs.
+5. For standalone APK compile, point ANDROID_JAR, BUILD_TOOLS, ECJ_JAR and MULTIVERSE_KEYSTORE at your installed files/private development key path and run ./build-unified.sh. This build generates a new development key only if none exists. Keep the key privately to sign later updates. A different signing key cannot update the delivered APK; do not uninstall while data is needed.
+Alternatively open MultiverseAI in Android Studio with SDK 34 and use Gradle to build a development APK (not tested here). A separately published Capacitor PR is not this native Android build. Physical validation remains pending.

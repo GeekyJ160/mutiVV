@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { diagnoseOffline, answerOffline } from '../utils/offlineDiagnostics';
 import { AlertTriangle, Camera, Download, ExternalLink, Globe, Send, Sliders, Sparkles } from 'lucide-react';
 import type {
   AiChatTurn,
@@ -61,7 +62,6 @@ export function NetworkAiView({
   const [appliedReportId, setAppliedReportId] = useState<string | null>(null);
 
   const [question, setQuestion] = useState('');
-  const [useSearch, setUseSearch] = useState(true);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
 
@@ -72,20 +72,7 @@ export function NetworkAiView({
     setDiagnosing(true);
     try {
       const snap = existingSnapshot ?? onCaptureSnapshot();
-      const response = await fetch('/api/ai/diagnose', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          snapshot: snap,
-          policyWeights: currentPolicyWeights,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || 'Network AI diagnosis failed.');
-      }
-
-      const d = data.diagnosis;
+      const d = diagnoseOffline(snap, currentPolicyWeights);
       const report: AiDiagnosticResult = {
         id: `rep-${Date.now()}`,
         snapshotId: snap.id,
@@ -103,7 +90,7 @@ export function NetworkAiView({
       };
       onSaveReport(report);
     } catch (err) {
-      setDiagError(err instanceof Error ? err.message : 'Unable to reach Gemini Network AI endpoint.');
+      setDiagError(err instanceof Error ? err.message : 'Local diagnostics unavailable.');
     } finally {
       setDiagnosing(false);
     }
@@ -126,31 +113,18 @@ export function NetworkAiView({
     onAppendChat([userTurn]);
 
     try {
-      const response = await fetch('/api/ai/ask', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: cleanQ,
-          snapshot: snapshots[0] ?? null,
-          history: aiChat.slice(-6),
-          useSearch,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || 'Network AI question failed.');
-      }
+      const answer = answerOffline(cleanQ, snapshots[0] ?? null);
       onAppendChat([
         {
           id: `chat-a-${Date.now()}`,
           role: 'assistant',
-          text: String(data.answer ?? ''),
+          text: answer,
           timestamp: nowTime(),
-          sources: Array.isArray(data.sources) ? data.sources : [],
+          sources: [],
         },
       ]);
     } catch (err) {
-      setAskError(err instanceof Error ? err.message : 'Unable to reach Gemini Network AI endpoint.');
+      setAskError(err instanceof Error ? err.message : 'Local diagnostics unavailable.');
     } finally {
       setAsking(false);
     }
@@ -167,13 +141,13 @@ export function NetworkAiView({
       <div className="flex flex-col gap-3 border-b border-[#1E293B] pb-5 md:flex-row md:items-end md:justify-between">
         <div>
           <p className="text-xs text-[#8A96A8]">
-            Network AI · Live Gemini outage diagnostics &amp; policy tuning
+            Network AI · Offline rules / simulated data
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#EEF2F7] md:text-3xl">
             Diagnostics &amp; Coverage Gap Analysis
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-[#8A96A8]">
-            Capture a live telemetry snapshot to diagnose outages, forecast upcoming dead zones, and get realistic switching weights grounded in carrier and OS limits.
+            Analyze simulated outages, budget exposure and model forecasts. No cloud AI, actual coverage forecast or carrier control.
           </p>
         </div>
 
@@ -349,7 +323,7 @@ export function NetworkAiView({
                 No diagnostic report yet
               </h2>
               <p className="mx-auto max-w-md text-xs leading-relaxed text-[#8A96A8]">
-                Click Analyze with Network AI to capture the live corridor state, ConnectivityManager events, and GuardianOS queue status for live root-cause analysis.
+                Click Analyze with Network AI to capture the simulated corridor state and fictional GuardianOS queue for local rule-based analysis.
               </p>
             </div>
           )}
@@ -412,22 +386,10 @@ export function NetworkAiView({
                 Field Diagnostics Thread
               </h2>
               <p className="text-[11px] text-[#8A96A8]">
-                Grounded in captured telemetry {useSearch ? '· Live web search on' : '· Telemetry only'}
+                Offline rules · simulated telemetry only
               </p>
             </div>
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setUseSearch((s) => !s)}
-                className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                  useSearch
-                    ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-300'
-                    : 'border-[#1E293B] bg-[#101520] text-[#8A96A8]'
-                }`}
-              >
-                <Globe className="h-3 w-3" />
-                Web Search {useSearch ? 'On' : 'Off'}
-              </button>
               {aiChat.length > 0 && (
                 <button
                   type="button"
@@ -443,12 +405,12 @@ export function NetworkAiView({
           <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
             {aiChat.length === 0 ? (
               <div className="space-y-3 text-xs text-[#8A96A8]">
-                <p>Ask practical questions about switching, live carrier status, MVNO planning, or dead-zone recovery.</p>
+                <p>Ask about simulated switching, carrier requirements, or continuity; no live data lookup.</p>
                 <div className="space-y-2">
                   {[
-                    'Latest T-Satellite Starlink coverage and pricing updates',
-                    'Current I-80 Donner Pass road advisories and conditions',
-                    'Open5GS vs Magma private LTE core status for fleet yards',
+                    'What are satellite access limitations?',
+                    'How should I check an actual connection?',
+                    'What does authorized carrier access require?',
                     'How should GuardianOS retry an emergency alert without false delivery?',
                   ].map((prompt) => (
                     <button
