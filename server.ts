@@ -118,6 +118,7 @@ const SYSTEM_PROMPT = [
   '- Cellular and satellite links require compatible hardware, commercial MVNO/roaming agreements, and open sky line-of-sight for direct-to-cell LEO (e.g., T-Satellite ~4 Mbps peak outdoor data, degrades inside steel cabs/canopy/canyons).',
   '- Android ConnectivityManager enforces a single default cellular route, transient disconnect gaps during SIM switches, NET_CAPABILITY_VALIDATED checks before traffic flows, and a 100-callback limit per app UID.',
   '- GuardianOS must NEVER report an offline safety alert as delivered until a validated uplink or direct-to-cell emergency SMS acknowledges it.',
+  '- When hysteresis, predictive roaming transition history, eSIM budget spend, or fleet unit status are provided, analyze them directly (e.g., whether score/dBm margins are flapping or over-damping, whether pre-auth savings justify keeping warm contexts active, and which fleet units need attention).',
   'Write clearly, concisely, and practically with zero hype or buzzwords.',
 ].join('\n');
 
@@ -132,6 +133,7 @@ app.post('/api/ai/diagnose', async (req: Request, res: Response) => {
     const ai = getGeminiClient();
     const prompt = [
       'Analyze this captured Multiverse AI road telemetry snapshot and return a structured JSON diagnosis.',
+      'Pay specific attention to anti-flap hysteresis settings, handover drop/flap counts, predictive roaming risk & transition history, eSIM roaming budget exposure, and fleet unit health if included.',
       `Current Smart Connect policy weights: ${JSON.stringify(policyWeights ?? {})}`,
       `Captured telemetry snapshot: ${JSON.stringify(snapshot)}`,
     ].join('\n\n');

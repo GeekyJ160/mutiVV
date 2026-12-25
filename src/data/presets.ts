@@ -1,6 +1,7 @@
 import type {
   CorridorScenario,
   EsimProfile,
+  FleetUnit,
   GuardianAlert,
   MeshDispatch,
   MeshNode,
@@ -8,6 +9,11 @@ import type {
   PolicyGuardrails,
   PolicyWeights,
 } from '../types/multiverse';
+import {
+  DEFAULT_PREDICTIVE_CONFIG,
+  DEFAULT_PREDICTIVE_METRICS,
+  seedInitialTransitionHistory,
+} from '../utils/predictiveRoaming';
 
 export const CORRIDOR_SCENARIOS: CorridorScenario[] = [
   {
@@ -184,6 +190,9 @@ export const INITIAL_MESH_NODES: MeshNode[] = [
     distanceMeters: 210,
     online: true,
     hasInternetUplink: false,
+    carriedAlertIds: [],
+    vx: 1.9,
+    vy: 1.1,
   },
   {
     id: 'sec-07',
@@ -195,6 +204,9 @@ export const INITIAL_MESH_NODES: MeshNode[] = [
     distanceMeters: 340,
     online: true,
     hasInternetUplink: false,
+    carriedAlertIds: [],
+    vx: -1.4,
+    vy: 1.7,
   },
   {
     id: 'esc-03',
@@ -206,6 +218,9 @@ export const INITIAL_MESH_NODES: MeshNode[] = [
     distanceMeters: 290,
     online: true,
     hasInternetUplink: false,
+    carriedAlertIds: [],
+    vx: 1.5,
+    vy: -1.6,
   },
   {
     id: 'unit-19',
@@ -217,6 +232,9 @@ export const INITIAL_MESH_NODES: MeshNode[] = [
     distanceMeters: 480,
     online: true,
     hasInternetUplink: false,
+    carriedAlertIds: [],
+    vx: 2.1,
+    vy: -0.9,
   },
   {
     id: 'yard-gate',
@@ -228,6 +246,92 @@ export const INITIAL_MESH_NODES: MeshNode[] = [
     distanceMeters: 690,
     online: true,
     hasInternetUplink: true,
+    carriedAlertIds: [],
+    vx: 0,
+    vy: 0,
+  },
+];
+
+export const ESIM_RATE_PER_GB_USD: Record<string, number> = {
+  'mvno-primary': 1.8,
+  'partner-backup': 3.4,
+  'helium-offload': 0.25,
+  'private-yard-core': 0,
+};
+
+export const DEFAULT_ESIM_USAGE_GB: Record<string, number> = {
+  'mvno-primary': 11.4,
+  'partner-backup': 4.8,
+  'helium-offload': 22.9,
+  'private-yard-core': 64.2,
+};
+
+export const DEFAULT_ROAMING_BUDGET_USD = 50;
+
+export const INITIAL_FLEET_UNITS: FleetUnit[] = [
+  {
+    id: 'fleet-unit-12',
+    callsign: 'Unit-12',
+    role: 'Tractor',
+    driverName: 'M. Alvarez',
+    corridorId: 'mountain-pass',
+    waypointIdx: 4,
+    activeTransportName: 'Backup Roaming Partner',
+    validationState: 'VALIDATED',
+    signalDbm: -92,
+    batteryPct: 76,
+    activeEsimName: 'Backup Roaming Partner',
+    pendingAlerts: 0,
+    offlineOverride: false,
+    lastCheckInLabel: 'Just now',
+  },
+  {
+    id: 'fleet-sec-07',
+    callsign: 'Sec-07',
+    role: 'Security',
+    driverName: 'D. Chen',
+    corridorId: 'urban-canyon',
+    waypointIdx: 2,
+    activeTransportName: 'Offline',
+    validationState: 'OFFLINE',
+    signalDbm: -124,
+    batteryPct: 58,
+    activeEsimName: 'Community Wi-Fi Offload',
+    pendingAlerts: 1,
+    offlineOverride: false,
+    lastCheckInLabel: '3 min ago',
+  },
+  {
+    id: 'fleet-esc-03',
+    callsign: 'Esc-03',
+    role: 'Escort',
+    driverName: 'R. Patel',
+    corridorId: 'rural-patrol',
+    waypointIdx: 1,
+    activeTransportName: 'Satellite Bridge (LEO)',
+    validationState: 'DEGRADED',
+    signalDbm: -102,
+    batteryPct: 64,
+    activeEsimName: 'Multiverse Primary MVNO',
+    pendingAlerts: 0,
+    offlineOverride: false,
+    lastCheckInLabel: '1 min ago',
+  },
+  {
+    id: 'fleet-unit-19',
+    callsign: 'Unit-19',
+    role: 'Tractor',
+    driverName: 'T. Brooks',
+    corridorId: 'warehouse-yard',
+    waypointIdx: 0,
+    activeTransportName: 'Terminal Private Core',
+    validationState: 'VALIDATED',
+    signalDbm: -61,
+    batteryPct: 91,
+    activeEsimName: 'Terminal Private Core',
+    pendingAlerts: 0,
+    offlineOverride: false,
+    lastCheckInLabel: 'Just now',
   },
 ];
 
@@ -415,5 +519,12 @@ export function createInitialState(): PersistedMultiverseState {
     snapshots: [],
     aiReports: [],
     aiChat: [],
+    transitionHistory: seedInitialTransitionHistory(),
+    predictiveConfig: DEFAULT_PREDICTIVE_CONFIG,
+    predictiveMetrics: DEFAULT_PREDICTIVE_METRICS,
+    esimUsageGb: { ...DEFAULT_ESIM_USAGE_GB },
+    roamingBudgetUsd: DEFAULT_ROAMING_BUDGET_USD,
+    fleetUnits: INITIAL_FLEET_UNITS.map((u) => ({ ...u })),
+    meshMotionActive: false,
   };
 }

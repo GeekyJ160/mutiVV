@@ -51,6 +51,17 @@ export default function App() {
             hysteresis={store.state.hysteresis}
             hysteresisStatus={store.hysteresisStatus}
             handoverMetrics={store.state.handoverMetrics}
+            activeEsimId={store.state.activeEsimId}
+            activeEsimName={store.activeEsim.name}
+            predictiveConfig={store.state.predictiveConfig}
+            predictiveForecast={store.predictiveForecast}
+            predictiveMetrics={store.state.predictiveMetrics}
+            preAuthSession={store.preAuthSession}
+            transitionHistory={store.state.transitionHistory}
+            fleetUnits={store.state.fleetUnits}
+            pendingAlertCount={store.pendingAlertCount}
+            cycleSpendUsd={store.esimBudgetSummary.cycleSpendUsd}
+            budgetUsd={store.esimBudgetSummary.budgetUsd}
             transports={store.transports}
             activeTransport={store.activeTransport}
             history={store.history}
@@ -64,6 +75,12 @@ export default function App() {
             onSetBatteryPct={store.setBatteryPct}
             onSetPolicyWeights={store.setPolicyWeights}
             onSetHysteresis={store.setHysteresis}
+            onSetPredictiveConfig={store.setPredictiveConfig}
+            onManualPreAuth={store.triggerManualPreAuth}
+            onCancelPreAuth={store.cancelPreAuth}
+            onClearTransitionHistory={store.clearTransitionHistory}
+            onToggleFleetUnitOutage={store.toggleFleetUnitOutage}
+            onPingFleetUnit={store.pingFleetUnit}
             onToggleGuardrail={store.toggleGuardrail}
             onToggleInternetOffline={store.toggleInternetOffline}
             onEnterDriveMode={() => setDriveModeOpen(true)}
@@ -76,7 +93,13 @@ export default function App() {
             switchingToEsimId={store.switchingToEsimId}
             switchRemainingSec={store.switchRemainingSec}
             transports={store.transports}
+            esimUsageGb={store.state.esimUsageGb}
+            roamingBudgetUsd={store.state.roamingBudgetUsd}
+            esimBudgetSummary={store.esimBudgetSummary}
+            preAuthSession={store.preAuthSession}
             onSwitchProfile={store.switchEsimProfile}
+            onSetBudgetUsd={store.setRoamingBudgetUsd}
+            onResetUsage={store.resetEsimUsage}
           />
         )}
 
@@ -96,8 +119,14 @@ export default function App() {
             nodes={store.state.meshNodes}
             dispatches={store.state.meshDispatches}
             internetOverrideOffline={store.state.internetOverrideOffline}
+            meshMotionActive={store.state.meshMotionActive}
+            heldMeshAlertCount={
+              store.state.alerts.filter((a) => a.state === 'Mesh Relay (Pending Dispatch)').length
+            }
+            onToggleMotion={store.toggleMeshMotion}
             onToggleInternetOffline={store.toggleInternetOffline}
             onToggleNode={store.toggleMeshNode}
+            onQueueMeshAlert={store.enqueueGuardianAlert}
             onSendDispatch={store.sendMeshDispatch}
           />
         )}

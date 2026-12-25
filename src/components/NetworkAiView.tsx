@@ -378,6 +378,15 @@ export function NetworkAiView({
                       </p>
                       <p className="font-mono text-[11px] text-[#8A96A8] tabular-nums">
                         {new Date(snap.capturedAt).toLocaleTimeString()} · Battery {snap.batteryPct}% · {snap.queuedAlertsCount} pending alert{snap.queuedAlertsCount === 1 ? '' : 's'}
+                        {snap.predictiveSummary
+                          ? ` · Risk ${snap.predictiveSummary.riskScorePct}%`
+                          : ''}
+                        {snap.esimBudgetSummary
+                          ? ` · Spend $${snap.esimBudgetSummary.cycleSpendUsd.toFixed(2)}`
+                          : ''}
+                        {snap.fleetSummary
+                          ? ` · Fleet ${snap.fleetSummary.totalUnits - snap.fleetSummary.offlineUnits}/${snap.fleetSummary.totalUnits} up`
+                          : ''}
                       </p>
                     </div>
                     <button

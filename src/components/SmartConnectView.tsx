@@ -1,13 +1,17 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Gauge, Pause, Play, WifiOff } from 'lucide-react';
 import { BrowserLinkProbe } from './BrowserLinkProbe';
+import { FleetPanel } from './FleetPanel';
 import { HysteresisPanel } from './HysteresisPanel';
+import { PredictiveRoamingPanel } from './PredictiveRoamingPanel';
 import { SignalTransitionChart } from './SignalTransitionChart';
 import { CORRIDOR_SCENARIOS, DISRUPTION_CATALOG } from '../data/presets';
 import type {
   CorridorScenario,
+  CorridorTransitionRecord,
   CorridorWaypoint,
   DisruptionId,
+  FleetUnit,
   HandoverMetrics,
   HysteresisConfig,
   HysteresisLiveStatus,
@@ -15,6 +19,10 @@ import type {
   NetworkEventLog,
   PolicyGuardrails,
   PolicyWeights,
+  PreAuthSession,
+  PredictiveForecast,
+  PredictiveMetrics,
+  PredictiveRoamingConfig,
   SignalSample,
   TransportLink,
 } from '../types/multiverse';
@@ -32,6 +40,17 @@ interface SmartConnectViewProps {
   hysteresis: HysteresisConfig;
   hysteresisStatus: HysteresisLiveStatus;
   handoverMetrics: HandoverMetrics;
+  activeEsimId: string;
+  activeEsimName: string;
+  predictiveConfig: PredictiveRoamingConfig;
+  predictiveForecast: PredictiveForecast;
+  predictiveMetrics: PredictiveMetrics;
+  preAuthSession: PreAuthSession | null;
+  transitionHistory: CorridorTransitionRecord[];
+  fleetUnits: FleetUnit[];
+  pendingAlertCount: number;
+  cycleSpendUsd: number;
+  budgetUsd: number;
   transports: TransportLink[];
   activeTransport: TransportLink | null;
   history: SignalSample[];
@@ -45,6 +64,12 @@ interface SmartConnectViewProps {
   onSetBatteryPct: (val: number) => void;
   onSetPolicyWeights: (weights: Partial<PolicyWeights>) => void;
   onSetHysteresis: (patch: Partial<HysteresisConfig>) => void;
+  onSetPredictiveConfig: (patch: Partial<PredictiveRoamingConfig>) => void;
+  onManualPreAuth: (esimId: string) => void;
+  onCancelPreAuth: () => void;
+  onClearTransitionHistory: () => void;
+  onToggleFleetUnitOutage: (unitId: string) => void;
+  onPingFleetUnit: (unitId: string) => void;
   onToggleGuardrail: (key: keyof PolicyGuardrails) => void;
   onToggleInternetOffline: () => void;
   onEnterDriveMode: () => void;
@@ -77,6 +102,17 @@ export function SmartConnectView({
   hysteresis,
   hysteresisStatus,
   handoverMetrics,
+  activeEsimId,
+  activeEsimName,
+  predictiveConfig,
+  predictiveForecast,
+  predictiveMetrics,
+  preAuthSession,
+  transitionHistory,
+  fleetUnits,
+  pendingAlertCount,
+  cycleSpendUsd,
+  budgetUsd,
   transports,
   activeTransport,
   history,
@@ -90,11 +126,18 @@ export function SmartConnectView({
   onSetBatteryPct,
   onSetPolicyWeights,
   onSetHysteresis,
+  onSetPredictiveConfig,
+  onManualPreAuth,
+  onCancelPreAuth,
+  onClearTransitionHistory,
+  onToggleFleetUnitOutage,
+  onPingFleetUnit,
   onToggleGuardrail,
   onToggleInternetOffline,
   onEnterDriveMode,
 }: SmartConnectViewProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [stageTab, setStageTab] = useState<'telemetry' | 'tuning' | 'fleet'>('telemetry');
 
   const avgGapMs =
     handoverMetrics.totalHandovers > 0
@@ -525,16 +568,90 @@ export function SmartConnectView({
             </div>
           </div>
 
-          <SignalTransitionChart
-            history={history}
-            corridorName={activeCorridor.name}
-          />
+          {/* Compact stage tabs to keep Smart Connect scannable */}
+          <div
+            role="tablist"
+            aria-label="Smart Connect workspace sections"
+            className="flex items-center gap-6 border-b border-[#1E293B]"
+          >
+            {(
+              [
+                { id: 'telemetry', label: 'Live Telemetry' },
+                { id: 'tuning', label: 'Hysteresis & Predictive' },
+                {
+                  id: 'fleet',
+                  label: `Fleet Units (${fleetUnits.length + 1})`,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = stageTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  type="button"
+                  aria-selected={active}
+                  onClick={() => setStageTab(tab.id)}
+                  className={`pb-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors border-b-2 -mb-px ${
+                    active
+                      ? 'border-amber-500 text-[#EEF2F7]'
+                      : 'border-transparent text-[#8A96A8] hover:text-[#EEF2F7]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
 
-          <HysteresisPanel
-            hysteresis={hysteresis}
-            status={hysteresisStatus}
-            onSetHysteresis={onSetHysteresis}
-          />
+          {stageTab === 'tuning' && (
+            <div className="space-y-5">
+              <HysteresisPanel
+                hysteresis={hysteresis}
+                status={hysteresisStatus}
+                onSetHysteresis={onSetHysteresis}
+              />
+
+              <PredictiveRoamingPanel
+                corridorId={activeCorridor.id}
+                corridorName={activeCorridor.name}
+                activeEsimId={activeEsimId}
+                config={predictiveConfig}
+                forecast={predictiveForecast}
+                metrics={predictiveMetrics}
+                preAuthSession={preAuthSession}
+                transitionHistory={transitionHistory}
+                onSetConfig={onSetPredictiveConfig}
+                onManualPreAuth={onManualPreAuth}
+                onCancelPreAuth={onCancelPreAuth}
+                onClearHistory={onClearTransitionHistory}
+              />
+            </div>
+          )}
+
+          {stageTab === 'fleet' && (
+            <FleetPanel
+              fleetUnits={fleetUnits}
+              activeCorridorId={activeCorridor.id}
+              activeWaypoint={activeWaypoint}
+              activeTransport={activeTransport}
+              activeEsimName={activeEsimName}
+              batteryPct={batteryPct}
+              pendingAlertCount={pendingAlertCount}
+              cycleSpendUsd={cycleSpendUsd}
+              budgetUsd={budgetUsd}
+              onFocusCorridor={onSelectCorridor}
+              onToggleUnitOutage={onToggleFleetUnitOutage}
+              onPingUnit={onPingFleetUnit}
+            />
+          )}
+
+          {stageTab === 'telemetry' && (
+            <div className="space-y-5">
+              <SignalTransitionChart
+                history={history}
+                corridorName={activeCorridor.name}
+              />
 
           {/* Live SVG Oscilloscope */}
           <div className="border border-[#1E293B] bg-[#0B0E17] p-4 space-y-3">
@@ -763,6 +880,8 @@ export function SmartConnectView({
               </table>
             </div>
           </div>
+            </div>
+          )}
         </section>
       </div>
 

@@ -149,7 +149,10 @@ export interface NetworkEventLog {
     | 'esimSwitch'
     | 'alertQueue'
     | 'flapSuppressed'
-    | 'routeSegment';
+    | 'routeSegment'
+    | 'preAuth'
+    | 'budgetAlert'
+    | 'meshFlush';
   transportName: string;
   summary: string;
   severity: 'info' | 'warn' | 'error' | 'ok';
@@ -180,6 +183,26 @@ export interface MeshNode {
   distanceMeters: number;
   online: boolean;
   hasInternetUplink: boolean;
+  carriedAlertIds?: string[];
+  vx?: number;
+  vy?: number;
+}
+
+export interface FleetUnit {
+  id: string;
+  callsign: string;
+  role: 'Tractor' | 'Security' | 'Escort';
+  driverName: string;
+  corridorId: string;
+  waypointIdx: number;
+  activeTransportName: string;
+  validationState: LinkValidationState;
+  signalDbm: number;
+  batteryPct: number;
+  activeEsimName: string;
+  pendingAlerts: number;
+  offlineOverride: boolean;
+  lastCheckInLabel: string;
 }
 
 export interface MeshDispatch {
@@ -254,6 +277,43 @@ export interface TelemetrySnapshot {
   }>;
   internetAvailable: boolean;
   satelliteSmsReady: boolean;
+  hysteresis?: HysteresisConfig;
+  handoverMetrics?: {
+    totalHandovers: number;
+    suppressedFlaps: number;
+    totalDowntimeMs: number;
+    lastGapMs: number;
+  };
+  predictiveSummary?: {
+    enabled: boolean;
+    targetMile: string;
+    riskScorePct: number;
+    confidencePct: number;
+    predictedDropDbm: number;
+    recommendedProfile: string | null;
+    warmHandoversUsed: number;
+    estimatedMsSaved: number;
+    falseAlarms: number;
+  };
+  topCorridorTransitions?: Array<{
+    segment: string;
+    passes: number;
+    degradePct: number;
+    avgDropDbm: number;
+    bestEsim: string | null;
+  }>;
+  esimBudgetSummary?: {
+    cycleSpendUsd: number;
+    budgetUsd: number;
+    usagePct: number;
+    overCapProfiles: string[];
+  };
+  fleetSummary?: {
+    totalUnits: number;
+    degradedUnits: number;
+    offlineUnits: number;
+    totalPendingAlerts: number;
+  };
 }
 
 export interface AiDiagnosticResult {
@@ -285,6 +345,72 @@ export interface AiChatTurn {
   sources?: AiChatSource[];
 }
 
+export interface CorridorTransitionRecord {
+  id: string;
+  corridorId: string;
+  fromMile: string;
+  toMile: string;
+  timestamp: string;
+  totalTraversals: number;
+  degradationEvents: number;
+  avgSignalDropDbm: number;
+  bestCarrierEsimId: string | null;
+  bestTransportId: TransportId | null;
+  avgRecoveryGapMs: number;
+  lastSeenMs: number;
+}
+
+export interface PreAuthSession {
+  esimId: string;
+  transportId: TransportId;
+  profileName: string;
+  partnerName: string;
+  state: 'WARMING' | 'PRE_AUTH_READY' | 'EXPIRED' | 'COMMITTED';
+  progressPct: number;
+  ttlRemainingSec: number;
+  triggeredBy: 'predictive' | 'manual';
+  reason: string;
+  estimatedNormalGapMs: number;
+  estimatedPreAuthGapMs: number;
+  startedAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface PredictiveRoamingConfig {
+  enabled: boolean;
+  riskThresholdPct: number;
+  minConfidencePct: number;
+  preAuthTtlSec: number;
+  lookaheadHops: number;
+}
+
+export interface PredictiveForecast {
+  targetWaypointIdx: number;
+  targetMile: string;
+  targetLandmark: string;
+  hopsAhead: number;
+  riskScorePct: number;
+  confidencePct: number;
+  predictedDropDbm: number;
+  recommendedEsimId: string | null;
+  recommendedTransportId: TransportId | null;
+  recommendedProfileName: string | null;
+  evidenceTraversals: number;
+  evidenceDegradations: number;
+  normalGapMs: number;
+  warmGapMs: number;
+  savedMs: number;
+  action: 'standby' | 'pre-auth-trigger' | 'pre-auth-ready' | 'no-history' | 'active-matches';
+  rationale: string;
+}
+
+export interface PredictiveMetrics {
+  totalPreAuths: number;
+  warmHandoversUsed: number;
+  estimatedMsSaved: number;
+  falseAlarms: number;
+}
+
 export interface PersistedMultiverseState {
   version: number;
   corridorId: string;
@@ -308,4 +434,11 @@ export interface PersistedMultiverseState {
   snapshots: TelemetrySnapshot[];
   aiReports: AiDiagnosticResult[];
   aiChat: AiChatTurn[];
+  transitionHistory: CorridorTransitionRecord[];
+  predictiveConfig: PredictiveRoamingConfig;
+  predictiveMetrics: PredictiveMetrics;
+  esimUsageGb: Record<string, number>;
+  roamingBudgetUsd: number;
+  fleetUnits: FleetUnit[];
+  meshMotionActive: boolean;
 }

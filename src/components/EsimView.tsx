@@ -1,12 +1,25 @@
-import { ECOSYSTEM_REFERENCES, ESIM_PROFILES } from '../data/presets';
-import type { EsimProfile, TransportLink } from '../types/multiverse';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { ECOSYSTEM_REFERENCES, ESIM_PROFILES, ESIM_RATE_PER_GB_USD } from '../data/presets';
+import type { EsimProfile, PreAuthSession, TransportLink } from '../types/multiverse';
 
 interface EsimViewProps {
   activeEsimId: string;
   switchingToEsimId: string | null;
   switchRemainingSec: number;
   transports: TransportLink[];
+  esimUsageGb: Record<string, number>;
+  roamingBudgetUsd: number;
+  esimBudgetSummary: {
+    cycleSpendUsd: number;
+    budgetUsd: number;
+    usagePct: number;
+    overCapProfiles: string[];
+    nearCapProfiles: string[];
+  };
+  preAuthSession: PreAuthSession | null;
   onSwitchProfile: (profileId: string) => void;
+  onSetBudgetUsd: (val: number) => void;
+  onResetUsage: () => void;
 }
 
 export function EsimView({
@@ -14,24 +27,123 @@ export function EsimView({
   switchingToEsimId,
   switchRemainingSec,
   transports,
+  esimUsageGb,
+  roamingBudgetUsd,
+  esimBudgetSummary,
+  preAuthSession,
   onSwitchProfile,
+  onSetBudgetUsd,
+  onResetUsage,
 }: EsimViewProps) {
   const activeProfile: EsimProfile =
     ESIM_PROFILES.find((p) => p.id === activeEsimId) ?? ESIM_PROFILES[0];
+
+  const budgetOver = esimBudgetSummary.cycleSpendUsd >= esimBudgetSummary.budgetUsd;
+  const budgetWarn = esimBudgetSummary.usagePct >= 80 && !budgetOver;
 
   return (
     <div className="space-y-6">
       <div className="border-b border-[#1E293B] pb-5">
         <p className="text-xs text-[#8A96A8]">
-          Universal eSIM · Partner carriers &amp; open-source private cores
+          Universal eSIM · Partner carriers, live roaming accrual &amp; private cores
         </p>
         <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#EEF2F7] md:text-3xl">
           Authorized Multi-Network Profiles
         </h1>
         <p className="mt-1.5 max-w-3xl text-sm text-[#8A96A8]">
-          Switch between partner MVNO profiles, Helium-style Passpoint Wi-Fi offload, and Open5GS or Magma private yard cores. Switching triggers a realistic transient modem gap while the device re-validates.
+          Usage accrues continuously while traffic flows over the active validated link. Adjust your cycle roaming budget below to trigger honest over-cap warnings.
         </p>
       </div>
+
+      {/* Live Cycle Spend & Budget Guard */}
+      <section className="border border-[#1E293B] bg-[#101520] p-4 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-[#EEF2F7]">
+              Live Roaming Budget Guard
+            </h2>
+            <p className="text-[11px] text-[#8A96A8]">
+              Demo accrual scales active throughput so you can watch cost exposure climb across partner profiles.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onResetUsage}
+            className="inline-flex items-center gap-1.5 text-[11px] text-[#8A96A8] hover:text-[#EEF2F7] cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Reset cycle counters
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-center">
+          <div className="md:col-span-6 space-y-1.5">
+            <div className="flex items-baseline justify-between text-xs font-mono tabular-nums">
+              <span className="text-[#8A96A8]">Estimated cycle spend</span>
+              <span
+                className={`text-lg font-semibold ${
+                  budgetOver ? 'text-red-400' : budgetWarn ? 'text-amber-400' : 'text-emerald-400'
+                }`}
+              >
+                ${esimBudgetSummary.cycleSpendUsd.toFixed(2)}{' '}
+                <span className="text-xs font-normal text-[#627084]">
+                  / ${esimBudgetSummary.budgetUsd.toFixed(0)} ({esimBudgetSummary.usagePct}%)
+                </span>
+              </span>
+            </div>
+            <div className="h-2 w-full bg-[#1E293B]">
+              <div
+                className={`h-full transition-all ${
+                  budgetOver ? 'bg-red-500' : budgetWarn ? 'bg-amber-500' : 'bg-cyan-500'
+                }`}
+                style={{ width: `${Math.min(100, esimBudgetSummary.usagePct)}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="md:col-span-6 space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[#8A96A8]">Monthly budget cap alert</span>
+              <span className="font-mono tabular-nums text-[#EEF2F7]">${roamingBudgetUsd}</span>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={200}
+              step={5}
+              value={roamingBudgetUsd}
+              onChange={(e) => onSetBudgetUsd(Number(e.target.value))}
+              className="cab-slider"
+            />
+          </div>
+        </div>
+
+        {(budgetOver || budgetWarn || esimBudgetSummary.overCapProfiles.length > 0 || esimBudgetSummary.nearCapProfiles.length > 0) && (
+          <div
+            className={`border px-3 py-2 text-xs flex items-start gap-2 ${
+              budgetOver || esimBudgetSummary.overCapProfiles.length > 0
+                ? 'border-red-500/60 bg-red-500/10 text-red-200'
+                : 'border-amber-500/60 bg-amber-500/10 text-amber-200'
+            }`}
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              {budgetOver && (
+                <p>Cycle spend crossed your ${roamingBudgetUsd} roaming budget cap.</p>
+              )}
+              {esimBudgetSummary.overCapProfiles.length > 0 && (
+                <p>Over 100% GB allocation: {esimBudgetSummary.overCapProfiles.join(', ')}.</p>
+              )}
+              {!budgetOver && budgetWarn && (
+                <p>Approaching monthly budget cap ({esimBudgetSummary.usagePct}% used).</p>
+              )}
+              {esimBudgetSummary.nearCapProfiles.length > 0 && (
+                <p>Above 80% GB allocation: {esimBudgetSummary.nearCapProfiles.join(', ')}.</p>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Switching status banner when active */}
       {switchingToEsimId && (
@@ -54,8 +166,12 @@ export function EsimView({
         {ESIM_PROFILES.map((profile) => {
           const isActive = profile.id === activeProfile.id;
           const isSwitching = switchingToEsimId === profile.id;
+          const isPreAuthed =
+            preAuthSession !== null && preAuthSession.esimId === profile.id;
           const linked = transports.find((t) => t.id === profile.linkedTransportId);
-          const usagePct = Math.min(100, Math.round((profile.usedGb / profile.roamingCapGb) * 100));
+          const usedGb = esimUsageGb[profile.id] ?? profile.usedGb;
+          const usagePct = Math.min(100, Math.round((usedGb / profile.roamingCapGb) * 100));
+          const profileSpendUsd = usedGb * (ESIM_RATE_PER_GB_USD[profile.id] ?? 0);
 
           return (
             <article
@@ -65,6 +181,8 @@ export function EsimView({
                   ? 'border-amber-500 bg-[#101520]'
                   : isSwitching
                   ? 'border-cyan-500 bg-[#101520]'
+                  : isPreAuthed
+                  ? 'border-emerald-500/70 bg-[#101520]'
                   : 'border-[#1E293B] bg-[#0B0E17]'
               }`}
             >
@@ -84,10 +202,18 @@ export function EsimView({
                         ? 'text-cyan-400'
                         : isActive
                         ? 'text-emerald-400'
+                        : isPreAuthed
+                        ? 'text-cyan-300'
                         : 'text-[#8A96A8]'
                     }`}
                   >
-                    {isSwitching ? '▲ Switching' : isActive ? '● Active SIM' : 'Standby'}
+                    {isSwitching
+                      ? '▲ Switching'
+                      : isActive
+                      ? '● Active SIM'
+                      : isPreAuthed
+                      ? `● Warm (${preAuthSession?.ttlRemainingSec}s)`
+                      : 'Standby'}
                   </span>
                 </div>
 
@@ -99,12 +225,22 @@ export function EsimView({
                   <div>
                     <p className="text-[11px] text-[#627084]">Cost tier</p>
                     <p className="mt-0.5 font-mono text-[#EEF2F7]">{profile.costLabel}</p>
+                    <p className="font-mono text-[10px] text-[#627084] tabular-nums">
+                      ${profileSpendUsd.toFixed(2)} accrued
+                    </p>
                   </div>
                   <div>
                     <p className="text-[11px] text-[#627084]">Switch delay</p>
                     <p className="mt-0.5 font-mono tabular-nums text-[#EEF2F7]">
-                      ~{profile.switchDelaySec.toFixed(1)} s
+                      ~
+                      {isPreAuthed && preAuthSession?.state === 'PRE_AUTH_READY'
+                        ? (profile.switchDelaySec * 0.4).toFixed(1)
+                        : profile.switchDelaySec.toFixed(1)}{' '}
+                      s
                     </p>
+                    {isPreAuthed && (
+                      <p className="text-[10px] text-emerald-400">Warm attach</p>
+                    )}
                   </div>
                   <div>
                     <p className="text-[11px] text-[#627084]">Current link</p>
@@ -122,17 +258,31 @@ export function EsimView({
                   </div>
                 </div>
 
-                {/* Quota meter */}
+                {/* Live Quota meter */}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[11px] text-[#8A96A8]">
                     <span>Cycle allocation</span>
-                    <span className="font-mono tabular-nums">
-                      {profile.usedGb.toFixed(1)} / {profile.roamingCapGb} GB ({usagePct}%)
+                    <span
+                      className={`font-mono tabular-nums ${
+                        usagePct >= 100
+                          ? 'text-red-400 font-semibold'
+                          : usagePct >= 80
+                          ? 'text-amber-400'
+                          : 'text-[#8A96A8]'
+                      }`}
+                    >
+                      {usedGb.toFixed(2)} / {profile.roamingCapGb} GB ({usagePct}%)
                     </span>
                   </div>
                   <div className="h-1.5 w-full bg-[#1E293B]">
                     <div
-                      className={`h-full transition-all ${usagePct > 80 ? 'bg-amber-500' : 'bg-cyan-500'}`}
+                      className={`h-full transition-all ${
+                        usagePct >= 100
+                          ? 'bg-red-500'
+                          : usagePct >= 80
+                          ? 'bg-amber-500'
+                          : 'bg-cyan-500'
+                      }`}
                       style={{ width: `${usagePct}%` }}
                     />
                   </div>
@@ -157,7 +307,7 @@ export function EsimView({
                       : 'bg-amber-500 text-[#07090E] hover:bg-amber-400 cursor-pointer'
                   }`}
                 >
-                  {isActive ? 'Selected' : 'Switch Profile'}
+                  {isActive ? 'Selected' : isPreAuthed ? 'Warm Switch' : 'Switch Profile'}
                 </button>
               </div>
             </article>

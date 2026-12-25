@@ -2,9 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CORRIDOR_SCENARIOS,
   createInitialState,
+  DEFAULT_ESIM_USAGE_GB,
   DEFAULT_HANDOVER_METRICS,
   DEFAULT_HYSTERESIS,
+  DEFAULT_ROAMING_BUDGET_USD,
   ESIM_PROFILES,
+  ESIM_RATE_PER_GB_USD,
+  INITIAL_FLEET_UNITS,
 } from '../data/presets';
 import type {
   AiChatTurn,
@@ -19,11 +23,22 @@ import type {
   PersistedMultiverseState,
   PolicyGuardrails,
   PolicyWeights,
+  PreAuthSession,
+  PredictiveRoamingConfig,
   SignalSample,
   SkyObstruction,
   TelemetrySnapshot,
   TransportId,
 } from '../types/multiverse';
+import {
+  coldGapForTransport,
+  DEFAULT_PREDICTIVE_CONFIG,
+  DEFAULT_PREDICTIVE_METRICS,
+  evaluatePredictiveForecast,
+  recordTransitionObservation,
+  seedInitialTransitionHistory,
+  warmGapForTransport,
+} from '../utils/predictiveRoaming';
 import { computeTransports, findMeshRoute } from '../utils/simulation';
 
 const STORAGE_KEY = 'multiverse_ai_console_v1';
@@ -79,6 +94,42 @@ function loadState(): PersistedMultiverseState {
       lastCheckInAtMs:
         typeof parsed.lastCheckInAtMs === 'number' ? parsed.lastCheckInAtMs : Date.now(),
       alerts: migratedAlerts,
+      transitionHistory:
+        Array.isArray(parsed.transitionHistory) && parsed.transitionHistory.length > 0
+          ? parsed.transitionHistory
+          : seedInitialTransitionHistory(),
+      predictiveConfig: {
+        ...DEFAULT_PREDICTIVE_CONFIG,
+        ...(parsed.predictiveConfig ?? {}),
+      },
+      predictiveMetrics: {
+        ...DEFAULT_PREDICTIVE_METRICS,
+        ...(parsed.predictiveMetrics ?? {}),
+      },
+      esimUsageGb: {
+        ...DEFAULT_ESIM_USAGE_GB,
+        ...(parsed.esimUsageGb ?? {}),
+      },
+      roamingBudgetUsd:
+        typeof parsed.roamingBudgetUsd === 'number'
+          ? parsed.roamingBudgetUsd
+          : DEFAULT_ROAMING_BUDGET_USD,
+      fleetUnits:
+        Array.isArray(parsed.fleetUnits) && parsed.fleetUnits.length > 0
+          ? parsed.fleetUnits
+          : INITIAL_FLEET_UNITS.map((u) => ({ ...u })),
+      meshMotionActive: Boolean(parsed.meshMotionActive),
+      meshNodes: Array.isArray(parsed.meshNodes)
+        ? parsed.meshNodes.map((n, idx) => {
+            const fallbackNode = fallback.meshNodes[idx];
+            return {
+              ...n,
+              carriedAlertIds: Array.isArray(n.carriedAlertIds) ? n.carriedAlertIds : [],
+              vx: typeof n.vx === 'number' ? n.vx : (fallbackNode?.vx ?? 0),
+              vy: typeof n.vy === 'number' ? n.vy : (fallbackNode?.vy ?? 0),
+            };
+          })
+        : fallback.meshNodes,
     };
   } catch {
     return fallback;
@@ -95,6 +146,7 @@ export function useMultiverseStore() {
   const [history, setHistory] = useState<SignalSample[]>([]);
   const [committedTransportId, setCommittedTransportId] = useState<TransportId | null>(null);
   const [tttCount, setTttCount] = useState(0);
+  const [preAuthSession, setPreAuthSession] = useState<PreAuthSession | null>(null);
 
   const lastSuppressedLogRef = useRef<string>('');
   const prevInternetRef = useRef<boolean | null>(null);
@@ -104,6 +156,11 @@ export function useMultiverseStore() {
     lastTick: -1,
   });
   const switchTimestampsRef = useRef<number[]>([]);
+  const lastAutoPreAuthKeyRef = useRef<string>('');
+  const lastSignalDbmRef = useRef<number>(-82);
+  const preAuthSessionRef = useRef<PreAuthSession | null>(null);
+  preAuthSessionRef.current = preAuthSession;
+  const budgetWarnedRef = useRef<Set<string>>(new Set());
 
   // Persist to localStorage
   useEffect(() => {
@@ -145,7 +202,7 @@ export function useMultiverseStore() {
     return activeCorridor.waypoints[idx];
   }, [activeCorridor, state.routeProgressIdx]);
 
-  // Apply waypoint environment helper
+  // Apply waypoint environment helper + record corridor transition for predictive learning
   const jumpToWaypoint = useCallback(
     (index: number) => {
       const clampedIdx = Math.max(
@@ -155,42 +212,103 @@ export function useMultiverseStore() {
       const wp = activeCorridor.waypoints[clampedIdx];
       if (!wp) return;
 
-      setState((prev) => ({
-        ...prev,
-        routeProgressIdx: clampedIdx,
-        activeDisruptions: [...wp.disruptions],
-        skyObstruction: wp.skyObstruction,
-        batteryPct: Math.max(12, Math.min(100, prev.batteryPct - (wp.coverageQuality === 'deadzone' ? 1 : 0))),
-        eventLog: [
-          {
-            id: `evt-wp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            timestamp: timeStampNow(),
-            callback: 'routeSegment' as const,
-            transportName: `${wp.mileLabel} · ${wp.landmark}`,
-            summary: wp.note,
-            severity:
-              wp.coverageQuality === 'deadzone'
-                ? ('error' as const)
-                : wp.coverageQuality === 'degraded'
-                ? ('warn' as const)
-                : ('ok' as const),
-          },
-          ...prev.eventLog,
-        ].slice(0, 60),
-      }));
+      setState((prev) => {
+        const prevWp = activeCorridor.waypoints[prev.routeProgressIdx];
+        const ts = timeStampNow();
+        const estimatedDrop =
+          wp.coverageQuality === 'deadzone'
+            ? 24
+            : wp.coverageQuality === 'degraded'
+            ? 14
+            : 3;
+        const bestTransportId: TransportId = wp.disruptions.includes('yard-wifi-range')
+          ? 'yard-core'
+          : wp.disruptions.includes('carrier-outage') ||
+            wp.disruptions.includes('rural-deadzone') ||
+            wp.disruptions.includes('dense-canopy')
+          ? 'partner-lte'
+          : 'primary-5g';
+        const nextHistory =
+          prevWp && prevWp.mileLabel !== wp.mileLabel
+            ? recordTransitionObservation(prev.transitionHistory, {
+                corridorId: activeCorridor.id,
+                fromMile: prevWp.mileLabel,
+                toMile: wp.mileLabel,
+                signalDropDbm: estimatedDrop,
+                wasDegraded: wp.coverageQuality !== 'good',
+                bestTransportId,
+                recoveryGapMs: coldGapForTransport(bestTransportId),
+                timestamp: ts,
+              })
+            : prev.transitionHistory;
+
+        return {
+          ...prev,
+          routeProgressIdx: clampedIdx,
+          activeDisruptions: [...wp.disruptions],
+          skyObstruction: wp.skyObstruction,
+          batteryPct: Math.max(12, Math.min(100, prev.batteryPct - (wp.coverageQuality === 'deadzone' ? 1 : 0))),
+          transitionHistory: nextHistory,
+          eventLog: [
+            {
+              id: `evt-wp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              timestamp: ts,
+              callback: 'routeSegment' as const,
+              transportName: `${wp.mileLabel} · ${wp.landmark}`,
+              summary: wp.note,
+              severity:
+                wp.coverageQuality === 'deadzone'
+                  ? ('error' as const)
+                  : wp.coverageQuality === 'degraded'
+                  ? ('warn' as const)
+                  : ('ok' as const),
+            },
+            ...prev.eventLog,
+          ].slice(0, 60),
+        };
+      });
     },
     [activeCorridor]
   );
 
-  // Route dead-zone playback loop
+  // Route dead-zone playback loop (also learns corridor transitions live)
   useEffect(() => {
     if (!state.routePlaybackActive) return;
     const timer = window.setInterval(() => {
       setState((prev) => {
         const corridor =
           CORRIDOR_SCENARIOS.find((c) => c.id === prev.corridorId) ?? CORRIDOR_SCENARIOS[0];
+        const prevWp = corridor.waypoints[prev.routeProgressIdx];
         const nextIdx = (prev.routeProgressIdx + 1) % corridor.waypoints.length;
         const wp = corridor.waypoints[nextIdx];
+        const ts = timeStampNow();
+        const estimatedDrop =
+          wp.coverageQuality === 'deadzone'
+            ? 24
+            : wp.coverageQuality === 'degraded'
+            ? 14
+            : 3;
+        const bestTransportId: TransportId = wp.disruptions.includes('yard-wifi-range')
+          ? 'yard-core'
+          : wp.disruptions.includes('carrier-outage') ||
+            wp.disruptions.includes('rural-deadzone') ||
+            wp.disruptions.includes('dense-canopy')
+          ? 'partner-lte'
+          : 'primary-5g';
+        const nextHistory =
+          prevWp && prevWp.mileLabel !== wp.mileLabel
+            ? recordTransitionObservation(prev.transitionHistory, {
+                corridorId: corridor.id,
+                fromMile: prevWp.mileLabel,
+                toMile: wp.mileLabel,
+                signalDropDbm: estimatedDrop,
+                wasDegraded: wp.coverageQuality !== 'good',
+                bestTransportId,
+                recoveryGapMs: coldGapForTransport(bestTransportId),
+                timestamp: ts,
+              })
+            : prev.transitionHistory;
+
         return {
           ...prev,
           routeProgressIdx: nextIdx,
@@ -200,10 +318,11 @@ export function useMultiverseStore() {
             12,
             prev.batteryPct - (wp.coverageQuality === 'deadzone' ? 1 : 0)
           ),
+          transitionHistory: nextHistory,
           eventLog: [
             {
               id: `evt-wp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-              timestamp: timeStampNow(),
+              timestamp: ts,
               callback: 'routeSegment' as const,
               transportName: `${wp.mileLabel} · ${wp.landmark}`,
               summary: wp.note,
@@ -222,6 +341,61 @@ export function useMultiverseStore() {
     return () => window.clearInterval(timer);
   }, [state.routePlaybackActive]);
 
+  // Pre-auth warming progress & TTL countdown loop
+  useEffect(() => {
+    if (!preAuthSession || preAuthSession.state === 'EXPIRED' || preAuthSession.state === 'COMMITTED') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      const remaining = Math.ceil((preAuthSession.expiresAtMs - now) / 1000);
+      if (preAuthSession.state === 'PRE_AUTH_READY' && remaining <= 0) {
+        const expiredName = preAuthSession.profileName;
+        setPreAuthSession(null);
+        setState((st) => ({
+          ...st,
+          predictiveMetrics: {
+            ...st.predictiveMetrics,
+            falseAlarms: st.predictiveMetrics.falseAlarms + 1,
+          },
+          eventLog: [
+            {
+              id: `evt-pa-exp-${now}`,
+              timestamp: timeStampNow(),
+              callback: 'preAuth' as const,
+              transportName: expiredName,
+              summary: 'Pre-auth context expired unused after TTL window (modem released).',
+              severity: 'info' as const,
+            },
+            ...st.eventLog,
+          ].slice(0, 60),
+        }));
+        return;
+      }
+      setPreAuthSession((prev) => {
+        if (!prev || prev.state === 'EXPIRED' || prev.state === 'COMMITTED') return prev;
+        if (prev.state === 'WARMING') {
+          const nextPct = Math.min(100, prev.progressPct + 25);
+          if (nextPct >= 100) {
+            return {
+              ...prev,
+              state: 'PRE_AUTH_READY',
+              progressPct: 100,
+              ttlRemainingSec: Math.max(1, Math.ceil((prev.expiresAtMs - now) / 1000)),
+            };
+          }
+          return {
+            ...prev,
+            progressPct: nextPct,
+            ttlRemainingSec: Math.max(1, Math.ceil((prev.expiresAtMs - now) / 1000)),
+          };
+        }
+        return { ...prev, ttlRemainingSec: Math.max(0, remaining) };
+      });
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [preAuthSession]);
+
   // eSIM realistic switch countdown timer
   useEffect(() => {
     if (!switchingToEsimId) return;
@@ -229,6 +403,20 @@ export function useMultiverseStore() {
       const targetProfile = ESIM_PROFILES.find((p) => p.id === switchingToEsimId);
       setSwitchingToEsimId(null);
       if (targetProfile) {
+        const preAuth = preAuthSessionRef.current;
+        const usedWarm =
+          preAuth !== null &&
+          preAuth.esimId === targetProfile.id &&
+          preAuth.state === 'PRE_AUTH_READY';
+        const effectiveDelaySec = usedWarm
+          ? Number((targetProfile.switchDelaySec * 0.4).toFixed(1))
+          : targetProfile.switchDelaySec;
+        const savedMs = usedWarm
+          ? Math.round((targetProfile.switchDelaySec - effectiveDelaySec) * 1000)
+          : 0;
+        if (usedWarm) {
+          setPreAuthSession(null);
+        }
         setState((prev) => ({
           ...prev,
           activeEsimId: targetProfile.id,
@@ -237,17 +425,26 @@ export function useMultiverseStore() {
             totalHandovers: prev.handoverMetrics.totalHandovers + 1,
             totalDowntimeMs:
               prev.handoverMetrics.totalDowntimeMs +
-              Math.round(targetProfile.switchDelaySec * 1000),
-            lastGapMs: Math.round(targetProfile.switchDelaySec * 1000),
+              Math.round(effectiveDelaySec * 1000),
+            lastGapMs: Math.round(effectiveDelaySec * 1000),
             lastSwitchAtMs: Date.now(),
           },
+          predictiveMetrics: usedWarm
+            ? {
+                ...prev.predictiveMetrics,
+                warmHandoversUsed: prev.predictiveMetrics.warmHandoversUsed + 1,
+                estimatedMsSaved: prev.predictiveMetrics.estimatedMsSaved + savedMs,
+              }
+            : prev.predictiveMetrics,
           eventLog: [
             {
               id: `evt-${Date.now()}`,
               timestamp: timeStampNow(),
               callback: 'onCapabilitiesChanged' as const,
               transportName: targetProfile.name,
-              summary: `NET_CAPABILITY_VALIDATED after modem attach (${targetProfile.switchDelaySec}s transition).`,
+              summary: usedWarm
+                ? `Warm eSIM handover validated (${effectiveDelaySec}s vs ${targetProfile.switchDelaySec}s cold · saved ${savedMs}ms).`
+                : `NET_CAPABILITY_VALIDATED after modem attach (${targetProfile.switchDelaySec}s transition).`,
               severity: 'ok' as const,
             },
             ...prev.eventLog,
@@ -321,7 +518,15 @@ export function useMultiverseStore() {
 
     // Emergency bypass: link lost OR signal collapsed below emergencyFloorDbm
     if (!currentHealthy) {
-      const gapMs = estimateGapMs(committedTransportId, challengerId);
+      const preAuth = preAuthSessionRef.current;
+      const usedWarm =
+        challengerId !== null &&
+        preAuth !== null &&
+        preAuth.transportId === challengerId &&
+        preAuth.state === 'PRE_AUTH_READY';
+      const coldGap = estimateGapMs(committedTransportId, challengerId);
+      const gapMs = usedWarm ? warmGapForTransport(challengerId) : coldGap;
+      const savedMs = usedWarm ? Math.max(0, coldGap - gapMs) : 0;
       const ts = timeStampNow();
       const belowFloor =
         current !== null &&
@@ -329,6 +534,7 @@ export function useMultiverseStore() {
         current.signalDbm <= state.hysteresis.emergencyFloorDbm;
       tttChallengerRef.current = { id: null, count: 0, lastTick: tick };
       setTttCount(0);
+      if (usedWarm) setPreAuthSession(null);
       if (challengerId) switchTimestampsRef.current.push(now);
       setCommittedTransportId(challengerId);
       setState((prev) => ({
@@ -340,6 +546,13 @@ export function useMultiverseStore() {
           lastGapMs: gapMs,
           lastSwitchAtMs: now,
         },
+        predictiveMetrics: usedWarm
+          ? {
+              ...prev.predictiveMetrics,
+              warmHandoversUsed: prev.predictiveMetrics.warmHandoversUsed + 1,
+              estimatedMsSaved: prev.predictiveMetrics.estimatedMsSaved + savedMs,
+            }
+          : prev.predictiveMetrics,
         eventLog: [
           challengerId
             ? {
@@ -347,7 +560,9 @@ export function useMultiverseStore() {
                 timestamp: ts,
                 callback: 'handover' as const,
                 transportName: challenger?.name ?? 'Fallback',
-                summary: belowFloor
+                summary: usedWarm
+                  ? `Pre-auth warm failover → ${challenger?.name} (${gapMs}ms vs ${coldGap}ms cold · saved ${savedMs}ms).`
+                  : belowFloor
                   ? `Emergency bypass (${current?.signalDbm} dBm ≤ ${state.hysteresis.emergencyFloorDbm} dBm floor) → ${challenger?.name} (${gapMs}ms gap).`
                   : `Failover from ${current?.name ?? 'Offline'} → ${challenger?.name ?? 'Fallback'} (${gapMs}ms gap).`,
                 severity: challenger?.validationState === 'VALIDATED' ? ('ok' as const) : ('warn' as const),
@@ -430,12 +645,20 @@ export function useMultiverseStore() {
       return;
     }
 
-    // All gates cleared -> execute smooth handover
+    // All gates cleared -> execute smooth handover (leveraging pre-auth session if ready)
     lastSuppressedLogRef.current = '';
     tttChallengerRef.current = { id: null, count: 0, lastTick: tick };
     setTttCount(0);
     switchTimestampsRef.current.push(now);
-    const gapMs = estimateGapMs(current.id, challenger.id);
+    const preAuth = preAuthSessionRef.current;
+    const usedWarm =
+      preAuth !== null &&
+      preAuth.transportId === challenger.id &&
+      preAuth.state === 'PRE_AUTH_READY';
+    const coldGap = estimateGapMs(current.id, challenger.id);
+    const gapMs = usedWarm ? warmGapForTransport(challenger.id) : coldGap;
+    const savedMs = usedWarm ? Math.max(0, coldGap - gapMs) : 0;
+    if (usedWarm) setPreAuthSession(null);
     setCommittedTransportId(challenger.id);
     setState((prev) => ({
       ...prev,
@@ -446,13 +669,22 @@ export function useMultiverseStore() {
         lastGapMs: gapMs,
         lastSwitchAtMs: now,
       },
+      predictiveMetrics: usedWarm
+        ? {
+            ...prev.predictiveMetrics,
+            warmHandoversUsed: prev.predictiveMetrics.warmHandoversUsed + 1,
+            estimatedMsSaved: prev.predictiveMetrics.estimatedMsSaved + savedMs,
+          }
+        : prev.predictiveMetrics,
       eventLog: [
         {
           id: `evt-ho-${now}`,
           timestamp: timeStampNow(),
           callback: 'handover' as const,
           transportName: challenger.name,
-          summary: `Switched ${current.name} → ${challenger.name} (+${scoreDelta} pts · ${dbmDelta >= 0 ? `+${dbmDelta}` : dbmDelta} dBm · ${gapMs}ms gap).`,
+          summary: usedWarm
+            ? `Warm handover ${current.name} → ${challenger.name} (+${scoreDelta} pts · ${gapMs}ms vs ${coldGap}ms cold · saved ${savedMs}ms).`
+            : `Switched ${current.name} → ${challenger.name} (+${scoreDelta} pts · ${dbmDelta >= 0 ? `+${dbmDelta}` : dbmDelta} dBm · ${gapMs}ms gap).`,
           severity: challenger.validationState === 'VALIDATED' ? ('ok' as const) : ('warn' as const),
         },
         ...prev.eventLog,
@@ -477,6 +709,108 @@ export function useMultiverseStore() {
     () => ESIM_PROFILES.find((p) => p.id === state.activeEsimId) ?? ESIM_PROFILES[0],
     [state.activeEsimId]
   );
+
+  // Track latest RF reading for transition observation deltas
+  useEffect(() => {
+    if (activeTransport) lastSignalDbmRef.current = activeTransport.signalDbm;
+  }, [activeTransport]);
+
+  // Evaluate predictive roaming forecast over past corridor transitions
+  const predictiveForecast = useMemo(
+    () =>
+      evaluatePredictiveForecast({
+        corridor: activeCorridor,
+        routeProgressIdx: state.routeProgressIdx,
+        activeEsimId: state.activeEsimId,
+        transports: sim.transports,
+        transitionHistory: state.transitionHistory,
+        signalHistory: history,
+        config: state.predictiveConfig,
+        preAuthSession,
+      }),
+    [
+      activeCorridor,
+      state.routeProgressIdx,
+      state.activeEsimId,
+      sim.transports,
+      state.transitionHistory,
+      history,
+      state.predictiveConfig,
+      preAuthSession,
+    ]
+  );
+
+  const startPreAuth = useCallback(
+    (esimId: string, triggeredBy: 'predictive' | 'manual', reason: string) => {
+      const profile = ESIM_PROFILES.find((p) => p.id === esimId);
+      if (!profile) return;
+      const now = Date.now();
+      const ttlSec = Math.max(15, state.predictiveConfig.preAuthTtlSec);
+      const normalGap = coldGapForTransport(profile.linkedTransportId);
+      const warmGap = warmGapForTransport(profile.linkedTransportId);
+      setPreAuthSession({
+        esimId: profile.id,
+        transportId: profile.linkedTransportId,
+        profileName: profile.name,
+        partnerName: profile.partner,
+        state: 'WARMING',
+        progressPct: 15,
+        ttlRemainingSec: ttlSec,
+        triggeredBy,
+        reason,
+        estimatedNormalGapMs: normalGap,
+        estimatedPreAuthGapMs: warmGap,
+        startedAtMs: now,
+        expiresAtMs: now + ttlSec * 1000,
+      });
+      setState((prev) => ({
+        ...prev,
+        predictiveMetrics: {
+          ...prev.predictiveMetrics,
+          totalPreAuths: prev.predictiveMetrics.totalPreAuths + 1,
+        },
+        eventLog: [
+          {
+            id: `evt-pa-${now}`,
+            timestamp: timeStampNow(),
+            callback: 'preAuth' as const,
+            transportName: profile.name,
+            summary: `${triggeredBy === 'predictive' ? 'Predictive' : 'Manual'} pre-auth started (${reason}) · target gap ${normalGap}ms → ${warmGap}ms.`,
+            severity: 'info' as const,
+          },
+          ...prev.eventLog,
+        ].slice(0, 60),
+      }));
+    },
+    [state.predictiveConfig.preAuthTtlSec]
+  );
+
+  // Auto-trigger partner eSIM pre-authentication ahead of known corridor degradation
+  useEffect(() => {
+    if (!state.predictiveConfig.enabled) return;
+    if (predictiveForecast.action !== 'pre-auth-trigger') return;
+    const targetEsimId = predictiveForecast.recommendedEsimId;
+    if (!targetEsimId || targetEsimId === state.activeEsimId) return;
+    if (preAuthSession && preAuthSession.esimId === targetEsimId) return;
+
+    const triggerKey = `${state.corridorId}:${state.routeProgressIdx}->${predictiveForecast.targetMile}:${targetEsimId}`;
+    if (lastAutoPreAuthKeyRef.current === triggerKey) return;
+    lastAutoPreAuthKeyRef.current = triggerKey;
+
+    startPreAuth(
+      targetEsimId,
+      'predictive',
+      `ahead of ${predictiveForecast.targetMile} (${predictiveForecast.riskScorePct}% risk)`
+    );
+  }, [
+    state.predictiveConfig.enabled,
+    state.corridorId,
+    state.routeProgressIdx,
+    state.activeEsimId,
+    predictiveForecast,
+    preAuthSession,
+    startPreAuth,
+  ]);
 
   // Append live oscilloscope & signal-transition sample on each tick
   useEffect(() => {
@@ -516,6 +850,242 @@ export function useMultiverseStore() {
       return [...prev.slice(-59), sample];
     });
   }, [tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Live eSIM data usage accrual + budget cap warning checks on each tick
+  useEffect(() => {
+    if (tick === 0 || !activeTransport || activeTransport.validationState !== 'VALIDATED') return;
+    if (activeTransport.downMbps <= 0) return;
+
+    const esimProfile = ESIM_PROFILES.find((p) => p.linkedTransportId === activeTransport.id);
+    if (!esimProfile) return;
+
+    // Accelerated demo accrual (~0.008–0.045 GB per tick) so live spend is visible
+    const deltaGb = Math.max(0.006, Math.min(0.06, activeTransport.downMbps * 0.00055));
+
+    setState((prev) => {
+      const prevGb = prev.esimUsageGb[esimProfile.id] ?? 0;
+      const nextGb = Number((prevGb + deltaGb).toFixed(3));
+      const nextUsage = { ...prev.esimUsageGb, [esimProfile.id]: nextGb };
+      const capPct = (nextGb / Math.max(1, esimProfile.roamingCapGb)) * 100;
+
+      const totalSpend = Object.entries(nextUsage).reduce(
+        (sum, [id, gb]) => sum + gb * (ESIM_RATE_PER_GB_USD[id] ?? 0),
+        0
+      );
+
+      const newEvents: NetworkEventLog[] = [];
+      const ts = timeStampNow();
+
+      const warnKey = `${esimProfile.id}:80`;
+      const capKey = `${esimProfile.id}:100`;
+      if (capPct >= 100 && !budgetWarnedRef.current.has(capKey)) {
+        budgetWarnedRef.current.add(capKey);
+        newEvents.push({
+          id: `evt-cap-${Date.now()}`,
+          timestamp: ts,
+          callback: 'budgetAlert',
+          transportName: esimProfile.name,
+          summary: `Roaming allocation reached 100% (${nextGb.toFixed(2)} / ${esimProfile.roamingCapGb} GB). Over-cap penalty active.`,
+          severity: 'error',
+        });
+      } else if (capPct >= 80 && !budgetWarnedRef.current.has(warnKey)) {
+        budgetWarnedRef.current.add(warnKey);
+        newEvents.push({
+          id: `evt-warn-${Date.now()}`,
+          timestamp: ts,
+          callback: 'budgetAlert',
+          transportName: esimProfile.name,
+          summary: `Cycle allocation crossed 80% (${nextGb.toFixed(2)} / ${esimProfile.roamingCapGb} GB).`,
+          severity: 'warn',
+        });
+      }
+
+      const budKey = 'cycle-budget:100';
+      if (prev.roamingBudgetUsd > 0 && totalSpend >= prev.roamingBudgetUsd && !budgetWarnedRef.current.has(budKey)) {
+        budgetWarnedRef.current.add(budKey);
+        newEvents.push({
+          id: `evt-bud-${Date.now()}`,
+          timestamp: ts,
+          callback: 'budgetAlert',
+          transportName: 'Cycle Budget',
+          summary: `Monthly roaming spend $${totalSpend.toFixed(2)} exceeded $${prev.roamingBudgetUsd.toFixed(0)} budget cap.`,
+          severity: 'error',
+        });
+      }
+
+      return {
+        ...prev,
+        esimUsageGb: nextUsage,
+        eventLog: newEvents.length > 0 ? [...newEvents, ...prev.eventLog].slice(0, 60) : prev.eventLog,
+      };
+    });
+  }, [tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Background fleet units step along corridors every 3 ticks (~4.5s)
+  useEffect(() => {
+    if (tick === 0 || tick % 3 !== 0) return;
+    setState((prev) => ({
+      ...prev,
+      fleetUnits: prev.fleetUnits.map((unit) => {
+        if (unit.offlineOverride) {
+          return {
+            ...unit,
+            validationState: 'OFFLINE',
+            activeTransportName: 'Offline (Simulated)',
+            signalDbm: -124,
+          };
+        }
+        const corridor =
+          CORRIDOR_SCENARIOS.find((c) => c.id === unit.corridorId) ?? CORRIDOR_SCENARIOS[0];
+        const nextIdx = (unit.waypointIdx + 1) % corridor.waypoints.length;
+        const wp = corridor.waypoints[nextIdx];
+        const hasYard = wp.disruptions.includes('yard-wifi-range');
+        const isDead = wp.coverageQuality === 'deadzone';
+        const isDeg = wp.coverageQuality === 'degraded';
+        const canSat = wp.skyObstruction === 'open-sky' && !wp.disruptions.includes('tunnel-loss');
+        return {
+          ...unit,
+          waypointIdx: nextIdx,
+          validationState: isDead ? (canSat ? 'DEGRADED' : 'OFFLINE') : isDeg ? 'DEGRADED' : 'VALIDATED',
+          activeTransportName: hasYard
+            ? 'Terminal Private Core'
+            : isDead
+            ? canSat
+              ? 'Satellite Bridge (LEO)'
+              : 'Offline'
+            : isDeg
+            ? 'Backup Roaming Partner'
+            : 'Multiverse Primary MVNO',
+          signalDbm: hasYard
+            ? -62
+            : isDead
+            ? canSat
+              ? -106
+              : -124
+            : isDeg
+            ? -96
+            : -78,
+          batteryPct: Math.max(18, Math.min(100, unit.batteryPct + (hasYard ? 1 : isDead ? -1 : 0))),
+          lastCheckInLabel: isDead && !canSat ? 'Delayed (offline)' : 'Just now',
+        };
+      }),
+    }));
+  }, [tick]);
+
+  // Moving Mesh Peers & Store-and-Forward Alert Mules (flushes held alerts reaching Yard-Gate-A)
+  useEffect(() => {
+    if (!state.meshMotionActive) return;
+    const timer = window.setInterval(() => {
+      setState((prev) => {
+        const moved = prev.meshNodes.map((node) => {
+          if (!node.online || node.role === 'Yard Gate') return node;
+          let vx = node.vx ?? 1.6;
+          let vy = node.vy ?? 1.1;
+          let x = node.x + vx;
+          let y = node.y + vy;
+          if (x < 12 || x > 88) {
+            vx = -vx;
+            x = Math.max(12, Math.min(88, x));
+          }
+          if (y < 16 || y > 84) {
+            vy = -vy;
+            y = Math.max(16, Math.min(84, y));
+          }
+          const distM = Math.round(Math.hypot(x - 16, y - 46) * 10);
+          return { ...node, x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), vx, vy, distanceMeters: distM };
+        });
+
+        // Any pending mesh-relay alerts can be picked up by reachable peers from Cab-04
+        const pendingMeshAlertIds = prev.alerts
+          .filter((a) => a.state === 'Mesh Relay (Pending Dispatch)')
+          .map((a) => a.id);
+
+        const cabOrigin = { x: 16, y: 46 };
+        const gateNode = moved.find((n) => n.hasInternetUplink && n.online);
+        const canGateSync =
+          Boolean(gateNode) &&
+          !prev.internetOverrideOffline &&
+          !prev.activeDisruptions.includes('tunnel-loss');
+
+        const flushedAlertMap = new Map<string, string>(); // alertId -> carrierCallsign
+
+        const updatedNodes = moved.map((node) => {
+          if (!node.online || node.role === 'Yard Gate') return node;
+          const carried = new Set(node.carriedAlertIds ?? []);
+
+          // Pick up pending mesh alerts if within hop range of Cab-04 (<= 42 SVG units)
+          if (Math.hypot(node.x - cabOrigin.x, node.y - cabOrigin.y) <= 42) {
+            for (const aid of pendingMeshAlertIds) {
+              carried.add(aid);
+            }
+          }
+
+          // If carrying alerts and now in range of online Yard-Gate-A with internet, flush them!
+          if (
+            canGateSync &&
+            gateNode &&
+            carried.size > 0 &&
+            Math.hypot(node.x - gateNode.x, node.y - gateNode.y) <= 42
+          ) {
+            for (const aid of Array.from(carried)) {
+              const targetAlert = prev.alerts.find((a) => a.id === aid);
+              if (targetAlert && targetAlert.state !== 'Acknowledged (Delivered)') {
+                flushedAlertMap.set(aid, node.callsign);
+              }
+            }
+            carried.clear();
+          }
+
+          return { ...node, carriedAlertIds: Array.from(carried) };
+        });
+
+        if (flushedAlertMap.size === 0) {
+          return { ...prev, meshNodes: updatedNodes };
+        }
+
+        const ts = timeStampNow();
+        const updatedAlerts = prev.alerts.map((a) => {
+          const mule = flushedAlertMap.get(a.id);
+          if (!mule) return a;
+          return {
+            ...a,
+            state: 'Acknowledged (Delivered)' as const,
+            deliveredVia: `Mesh Mule · ${mule} → Yard-Gate-A`,
+            retryCount: a.retryCount + 1,
+            lastUpdated: ts,
+            nextRetryAtMs: null,
+            attempts: [
+              {
+                timestamp: ts,
+                transportName: `Mesh Mule (${mule})`,
+                outcome: `Store-and-forward peer reached Yard-Gate-A and flushed alert to dispatch.`,
+              },
+              ...a.attempts,
+            ],
+          };
+        });
+
+        const flushCount = flushedAlertMap.size;
+        return {
+          ...prev,
+          meshNodes: updatedNodes,
+          alerts: updatedAlerts,
+          eventLog: [
+            {
+              id: `evt-mf-${Date.now()}`,
+              timestamp: ts,
+              callback: 'meshFlush' as const,
+              transportName: 'Community Mesh',
+              summary: `Moving peer flushed ${flushCount} held GuardianOS alert${flushCount === 1 ? '' : 's'} via Yard-Gate-A.`,
+              severity: 'ok' as const,
+            },
+            ...prev.eventLog,
+          ].slice(0, 60),
+        };
+      });
+    }, 1100);
+    return () => window.clearInterval(timer);
+  }, [state.meshMotionActive]);
 
   // Exponential backoff retry scheduler + auto-flush on link recovery
   useEffect(() => {
@@ -837,22 +1407,119 @@ export function useMultiverseStore() {
     });
   }, []);
 
+  const triggerManualPreAuth = useCallback(
+    (esimId: string) => {
+      startPreAuth(esimId, 'manual', 'operator-requested warm attach');
+    },
+    [startPreAuth]
+  );
+
+  const cancelPreAuth = useCallback(() => {
+    setPreAuthSession(null);
+    lastAutoPreAuthKeyRef.current = '';
+  }, []);
+
+  const setPredictiveConfig = useCallback((patch: Partial<PredictiveRoamingConfig>) => {
+    setState((prev) => ({
+      ...prev,
+      predictiveConfig: { ...prev.predictiveConfig, ...patch },
+    }));
+  }, []);
+
+  const clearTransitionHistory = useCallback(() => {
+    lastAutoPreAuthKeyRef.current = '';
+    setPreAuthSession(null);
+    setState((prev) => ({
+      ...prev,
+      transitionHistory: [],
+      predictiveMetrics: DEFAULT_PREDICTIVE_METRICS,
+    }));
+  }, []);
+
   const switchEsimProfile = useCallback(
     (profileId: string) => {
       if (profileId === state.activeEsimId || switchingToEsimId) return;
       const profile = ESIM_PROFILES.find((p) => p.id === profileId);
       if (!profile) return;
+      const preAuth = preAuthSessionRef.current;
+      const usedWarm =
+        preAuth !== null &&
+        preAuth.esimId === profile.id &&
+        preAuth.state === 'PRE_AUTH_READY';
+      const delaySec = usedWarm
+        ? Number((profile.switchDelaySec * 0.4).toFixed(1))
+        : profile.switchDelaySec;
       setSwitchingToEsimId(profileId);
-      setSwitchRemainingSec(profile.switchDelaySec);
+      setSwitchRemainingSec(delaySec);
       appendEvent({
         callback: 'esimSwitch',
         transportName: profile.name,
-        summary: `Tearing down prior data socket; attaching ${profile.name} (~${profile.switchDelaySec}s modem window).`,
-        severity: 'warn',
+        summary: usedWarm
+          ? `Using pre-authenticated context for ${profile.name} (~${delaySec}s warm attach vs ${profile.switchDelaySec}s cold).`
+          : `Tearing down prior data socket; attaching ${profile.name} (~${profile.switchDelaySec}s modem window).`,
+        severity: usedWarm ? 'ok' : 'warn',
       });
     },
     [state.activeEsimId, switchingToEsimId, appendEvent]
   );
+
+  const setRoamingBudgetUsd = useCallback((budget: number) => {
+    budgetWarnedRef.current.delete('cycle-budget:100');
+    setState((prev) => ({
+      ...prev,
+      roamingBudgetUsd: Math.max(10, Math.min(500, budget)),
+    }));
+  }, []);
+
+  const resetEsimUsage = useCallback(() => {
+    budgetWarnedRef.current.clear();
+    setState((prev) => ({
+      ...prev,
+      esimUsageGb: {
+        'mvno-primary': 0,
+        'partner-backup': 0,
+        'helium-offload': 0,
+        'private-yard-core': 0,
+      },
+    }));
+  }, []);
+
+  const toggleMeshMotion = useCallback(() => {
+    setState((prev) => ({ ...prev, meshMotionActive: !prev.meshMotionActive }));
+  }, []);
+
+  const toggleFleetUnitOutage = useCallback((unitId: string) => {
+    setState((prev) => ({
+      ...prev,
+      fleetUnits: prev.fleetUnits.map((u) =>
+        u.id === unitId
+          ? {
+              ...u,
+              offlineOverride: !u.offlineOverride,
+              validationState: !u.offlineOverride ? 'OFFLINE' : 'VALIDATED',
+              activeTransportName: !u.offlineOverride ? 'Offline (Simulated)' : 'Multiverse Primary MVNO',
+              signalDbm: !u.offlineOverride ? -124 : -80,
+              pendingAlerts: !u.offlineOverride ? u.pendingAlerts + 1 : Math.max(0, u.pendingAlerts - 1),
+            }
+          : u
+      ),
+    }));
+  }, []);
+
+  const pingFleetUnit = useCallback((unitId: string) => {
+    setState((prev) => ({
+      ...prev,
+      fleetUnits: prev.fleetUnits.map((u) =>
+        u.id === unitId
+          ? {
+              ...u,
+              lastCheckInLabel: u.validationState === 'OFFLINE' ? 'Held (no uplink)' : 'Ack just now',
+              pendingAlerts: u.validationState === 'OFFLINE' ? u.pendingAlerts : 0,
+            }
+          : u
+      ),
+    }));
+  }, []);
 
   const toggleMeshNode = useCallback((nodeId: string) => {
     setState((prev) => ({
@@ -1083,7 +1750,44 @@ export function useMultiverseStore() {
     }));
   }, []);
 
+  const esimBudgetSummary = useMemo(() => {
+    const cycleSpendUsd = Object.entries(state.esimUsageGb).reduce(
+      (sum, [id, gb]) => sum + gb * (ESIM_RATE_PER_GB_USD[id] ?? 0),
+      0
+    );
+    const overCapProfiles = ESIM_PROFILES.filter(
+      (p) => (state.esimUsageGb[p.id] ?? 0) >= p.roamingCapGb
+    ).map((p) => p.name);
+    const nearCapProfiles = ESIM_PROFILES.filter((p) => {
+      const pct = ((state.esimUsageGb[p.id] ?? 0) / p.roamingCapGb) * 100;
+      return pct >= 80 && pct < 100;
+    }).map((p) => p.name);
+    return {
+      cycleSpendUsd: Number(cycleSpendUsd.toFixed(2)),
+      budgetUsd: state.roamingBudgetUsd,
+      usagePct: Math.min(200, Math.round((cycleSpendUsd / Math.max(1, state.roamingBudgetUsd)) * 100)),
+      overCapProfiles,
+      nearCapProfiles,
+    };
+  }, [state.esimUsageGb, state.roamingBudgetUsd]);
+
   const captureSnapshot = useCallback((): TelemetrySnapshot => {
+    const topTransitions = [...state.transitionHistory]
+      .filter((r) => r.corridorId === activeCorridor.id)
+      .sort(
+        (a, b) =>
+          b.degradationEvents / Math.max(1, b.totalTraversals) -
+          a.degradationEvents / Math.max(1, a.totalTraversals)
+      )
+      .slice(0, 5)
+      .map((r) => ({
+        segment: `${r.fromMile} -> ${r.toMile}`,
+        passes: r.totalTraversals,
+        degradePct: Math.round((r.degradationEvents / Math.max(1, r.totalTraversals)) * 100),
+        avgDropDbm: r.avgSignalDropDbm,
+        bestEsim: ESIM_PROFILES.find((p) => p.id === r.bestCarrierEsimId)?.name ?? null,
+      }));
+
     const snap: TelemetrySnapshot = {
       id: `snap-${Date.now()}`,
       capturedAt: new Date().toISOString(),
@@ -1114,13 +1818,60 @@ export function useMultiverseStore() {
       })),
       internetAvailable: sim.internetAvailable,
       satelliteSmsReady: sim.satelliteSmsReady,
+      hysteresis: { ...state.hysteresis },
+      handoverMetrics: {
+        totalHandovers: state.handoverMetrics.totalHandovers,
+        suppressedFlaps: state.handoverMetrics.suppressedFlaps,
+        totalDowntimeMs: state.handoverMetrics.totalDowntimeMs,
+        lastGapMs: state.handoverMetrics.lastGapMs,
+      },
+      predictiveSummary: {
+        enabled: state.predictiveConfig.enabled,
+        targetMile: predictiveForecast.targetMile,
+        riskScorePct: predictiveForecast.riskScorePct,
+        confidencePct: predictiveForecast.confidencePct,
+        predictedDropDbm: predictiveForecast.predictedDropDbm,
+        recommendedProfile: predictiveForecast.recommendedProfileName,
+        warmHandoversUsed: state.predictiveMetrics.warmHandoversUsed,
+        estimatedMsSaved: state.predictiveMetrics.estimatedMsSaved,
+        falseAlarms: state.predictiveMetrics.falseAlarms,
+      },
+      topCorridorTransitions: topTransitions,
+      esimBudgetSummary: {
+        cycleSpendUsd: esimBudgetSummary.cycleSpendUsd,
+        budgetUsd: esimBudgetSummary.budgetUsd,
+        usagePct: esimBudgetSummary.usagePct,
+        overCapProfiles: esimBudgetSummary.overCapProfiles,
+      },
+      fleetSummary: {
+        totalUnits: state.fleetUnits.length + 1,
+        degradedUnits:
+          state.fleetUnits.filter((u) => u.validationState === 'DEGRADED').length +
+          (activeTransport?.validationState === 'DEGRADED' ? 1 : 0),
+        offlineUnits:
+          state.fleetUnits.filter((u) => u.validationState === 'OFFLINE').length +
+          (!activeTransport || activeTransport.validationState === 'OFFLINE' ? 1 : 0),
+        totalPendingAlerts:
+          state.fleetUnits.reduce((s, u) => s + u.pendingAlerts, 0) +
+          state.alerts.filter((a) => a.state !== 'Acknowledged (Delivered)').length,
+      },
     };
     setState((prev) => ({
       ...prev,
       snapshots: [snap, ...prev.snapshots].slice(0, 15),
     }));
     return snap;
-  }, [activeCorridor.name, activeWaypoint.mileLabel, state, activeTransport, activeEsim.name, sim]);
+  }, [
+    activeCorridor.id,
+    activeCorridor.name,
+    activeWaypoint.mileLabel,
+    state,
+    activeTransport,
+    activeEsim.name,
+    sim,
+    predictiveForecast,
+    esimBudgetSummary,
+  ]);
 
   const saveAiReport = useCallback((report: AiDiagnosticResult) => {
     setState((prev) => ({
@@ -1149,9 +1900,11 @@ export function useMultiverseStore() {
     setSwitchingToEsimId(null);
     setSwitchRemainingSec(0);
     setTttCount(0);
+    setPreAuthSession(null);
     tttChallengerRef.current = { id: null, count: 0, lastTick: -1 };
     switchTimestampsRef.current = [];
     lastSuppressedLogRef.current = '';
+    lastAutoPreAuthKeyRef.current = '';
   }, []);
 
   const hysteresisStatus: HysteresisLiveStatus = useMemo(() => {
@@ -1233,6 +1986,9 @@ export function useMultiverseStore() {
     pendingAlertCount,
     watchdogRemainingSec,
     hysteresisStatus,
+    preAuthSession,
+    predictiveForecast,
+    esimBudgetSummary,
     selectCorridor,
     jumpToWaypoint,
     toggleRoutePlayback,
@@ -1241,6 +1997,15 @@ export function useMultiverseStore() {
     setBatteryPct,
     setPolicyWeights,
     setHysteresis,
+    setPredictiveConfig,
+    triggerManualPreAuth,
+    cancelPreAuth,
+    clearTransitionHistory,
+    setRoamingBudgetUsd,
+    resetEsimUsage,
+    toggleMeshMotion,
+    toggleFleetUnitOutage,
+    pingFleetUnit,
     setWatchdogInterval,
     toggleGuardrail,
     toggleInternetOffline,
