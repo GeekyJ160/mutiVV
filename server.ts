@@ -193,7 +193,7 @@ app.post('/api/ai/diagnose', async (req: Request, res: Response) => {
 
 app.post('/api/ai/ask', async (req: Request, res: Response) => {
   try {
-    const { question, snapshot, history } = req.body ?? {};
+    const { question, snapshot, history, useSearch } = req.body ?? {};
     if (typeof question !== 'string' || !question.trim()) {
       res.status(400).json({ error: 'Please enter a diagnostic question.' });
       return;
@@ -210,7 +210,7 @@ app.post('/api/ai/ask', async (req: Request, res: Response) => {
 
     const ai = getGeminiClient();
     const prompt = [
-      'Respond in plain, crisp paragraphs (under 140 words) with concrete technical guidance.',
+      'Respond in plain, crisp paragraphs (under 160 words) with concrete technical guidance.',
       snapshot ? `Latest telemetry context:\n${JSON.stringify(snapshot)}` : 'No snapshot captured yet; advise based on general Multiverse AI architecture.',
       recentHistory ? `Recent conversation:\n${recentHistory}` : '',
       `Operator question: ${cleanQuestion}`,
@@ -222,6 +222,7 @@ app.post('/api/ai/ask', async (req: Request, res: Response) => {
       model: 'gemini-helium',
       system_instruction: SYSTEM_PROMPT,
       input: prompt,
+      tools: useSearch ? [{ type: 'google_search' }] : undefined,
       store: false,
       generation_config: {
         thinking_level: 'low',
@@ -233,7 +234,26 @@ app.post('/api/ai/ask', async (req: Request, res: Response) => {
       res.status(502).json({ error: 'Gemini returned an empty reply. Please try again.' });
       return;
     }
-    res.json({ answer });
+
+    const sourcesByUrl = new Map<string, { url: string; title?: string }>();
+    for (const step of interaction.steps ?? []) {
+      if (step.type === 'model_output') {
+        for (const block of step.content ?? []) {
+          if (block.type === 'text') {
+            for (const ann of block.annotations ?? []) {
+              if (ann.type === 'url_citation' && ann.url && !sourcesByUrl.has(ann.url)) {
+                sourcesByUrl.set(ann.url, {
+                  url: ann.url,
+                  title: ann.title,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    res.json({ answer, sources: Array.from(sourcesByUrl.values()).slice(0, 6) });
   } catch (error) {
     handleGeminiError(res, error);
   }

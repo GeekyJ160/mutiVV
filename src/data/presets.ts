@@ -20,6 +20,15 @@ export const CORRIDOR_SCENARIOS: CorridorScenario[] = [
     batteryPct: 68,
     activeDisruptions: ['rural-deadzone'],
     meshDensity: 3,
+    waypoints: [
+      { mileLabel: 'MM 162', landmark: 'Colfax On-Ramp', coverageQuality: 'good', disruptions: [], skyObstruction: 'open-sky', note: 'Dual macro towers strong along valley floor.' },
+      { mileLabel: 'MM 166', landmark: 'Nyack Timber Grade', coverageQuality: 'degraded', disruptions: ['dense-canopy'], skyObstruction: 'tree-canopy', note: 'Heavy pine canopy attenuates mid-band 5G.' },
+      { mileLabel: 'MM 171', landmark: 'Yuba Gap Ridge', coverageQuality: 'degraded', disruptions: ['rural-deadzone'], skyObstruction: 'mountain-canyon', note: 'Sparse cell sites; low-band backup LTE preferred.' },
+      { mileLabel: 'MM 175', landmark: 'Snowshed Bore #1', coverageQuality: 'deadzone', disruptions: ['tunnel-loss', 'rural-deadzone'], skyObstruction: 'steel-cab', note: 'Complete terrestrial and satellite sky blackout.' },
+      { mileLabel: 'MM 179', landmark: 'Donner Summit Plate', coverageQuality: 'degraded', disruptions: ['rural-deadzone'], skyObstruction: 'open-sky', note: 'No strong macro cell, clear overhead LEO pass window.' },
+      { mileLabel: 'MM 183', landmark: 'Truckee Outage Sector', coverageQuality: 'deadzone', disruptions: ['carrier-outage'], skyObstruction: 'open-sky', note: 'Primary carrier core fault; failover to partner LTE.' },
+      { mileLabel: 'MM 188', landmark: 'Westbound Freight Yard', coverageQuality: 'good', disruptions: ['yard-wifi-range'], skyObstruction: 'open-sky', note: 'Yard private core and Passpoint Wi-Fi reachable.' },
+    ],
   },
   {
     id: 'urban-canyon',
@@ -31,6 +40,14 @@ export const CORRIDOR_SCENARIOS: CorridorScenario[] = [
     batteryPct: 82,
     activeDisruptions: [],
     meshDensity: 4,
+    waypoints: [
+      { mileLabel: 'BLK 01', landmark: 'Port Arterial', coverageQuality: 'good', disruptions: [], skyObstruction: 'open-sky', note: 'Clear downtown macro coverage.' },
+      { mileLabel: 'BLK 04', landmark: 'Transit Overpass', coverageQuality: 'degraded', disruptions: ['dense-canopy'], skyObstruction: 'steel-cab', note: 'Steel decking blocks overhead sky and weakens 5G.' },
+      { mileLabel: 'BLK 07', landmark: 'Sub-Level Dock Garage', coverageQuality: 'deadzone', disruptions: ['tunnel-loss'], skyObstruction: 'steel-cab', note: 'Underground bay loses all external radios.' },
+      { mileLabel: 'BLK 11', landmark: 'Market Passpoint Zone', coverageQuality: 'good', disruptions: ['yard-wifi-range'], skyObstruction: 'steel-cab', note: 'Helium Passpoint offload reduces cellular cost.' },
+      { mileLabel: 'BLK 14', landmark: 'Civic Carrier Congestion', coverageQuality: 'degraded', disruptions: ['carrier-outage'], skyObstruction: 'mountain-canyon', note: 'Tower fault between high-rises triggers partner backup.' },
+      { mileLabel: 'BLK 18', landmark: 'North Depot Staging', coverageQuality: 'good', disruptions: ['yard-wifi-range'], skyObstruction: 'open-sky', note: 'Strong private core handoff ready.' },
+    ],
   },
   {
     id: 'rural-patrol',
@@ -42,6 +59,13 @@ export const CORRIDOR_SCENARIOS: CorridorScenario[] = [
     batteryPct: 49,
     activeDisruptions: ['rural-deadzone'],
     meshDensity: 3,
+    waypoints: [
+      { mileLabel: 'KM 02', landmark: 'Substation Alpha', coverageQuality: 'good', disruptions: [], skyObstruction: 'open-sky', note: 'Single highway tower holds stable LTE.' },
+      { mileLabel: 'KM 09', landmark: 'Alkali Flats', coverageQuality: 'degraded', disruptions: ['rural-deadzone'], skyObstruction: 'open-sky', note: 'Weak macro fringe; open sky keeps LEO SMS ready.' },
+      { mileLabel: 'KM 16', landmark: 'Dry Creek Outage', coverageQuality: 'deadzone', disruptions: ['carrier-outage', 'rural-deadzone'], skyObstruction: 'open-sky', note: 'No primary tower; satellite SMS bridges emergency alerts.' },
+      { mileLabel: 'KM 24', landmark: 'Windbreak Ravine', coverageQuality: 'deadzone', disruptions: ['rural-deadzone', 'dense-canopy'], skyObstruction: 'mountain-canyon', note: 'Narrow ridge restricts LEO; rely on local mesh relay.' },
+      { mileLabel: 'KM 31', landmark: 'Gate House Relay', coverageQuality: 'good', disruptions: ['yard-wifi-range'], skyObstruction: 'open-sky', note: 'Yard gateway flushes queued GuardianOS alerts.' },
+    ],
   },
   {
     id: 'warehouse-yard',
@@ -53,6 +77,12 @@ export const CORRIDOR_SCENARIOS: CorridorScenario[] = [
     batteryPct: 91,
     activeDisruptions: ['yard-wifi-range'],
     meshDensity: 5,
+    waypoints: [
+      { mileLabel: 'GATE A', landmark: 'Main Check-in Lane', coverageQuality: 'good', disruptions: ['yard-wifi-range'], skyObstruction: 'open-sky', note: 'Open5GS private LTE core attached at full throughput.' },
+      { mileLabel: 'BAY 12', landmark: 'Cold Storage Interior', coverageQuality: 'degraded', disruptions: ['yard-wifi-range'], skyObstruction: 'steel-cab', note: 'Metal bay blocks sky view; yard Wi-Fi carries traffic.' },
+      { mileLabel: 'BAY 24', landmark: 'Trailer Tunnel Wash', coverageQuality: 'deadzone', disruptions: ['tunnel-loss'], skyObstruction: 'steel-cab', note: 'Brief wash-bay blackout tests alert queue hold.' },
+      { mileLabel: 'GATE D', landmark: 'Outbound Weigh Scale', coverageQuality: 'good', disruptions: [], skyObstruction: 'open-sky', note: 'Clean exit handoff back to public MVNO macro tower.' },
+    ],
   },
 ];
 
@@ -214,6 +244,71 @@ export const DEFAULT_GUARDRAILS: PolicyGuardrails = {
   requireSkyViewForSat: true,
 };
 
+export const DEFAULT_HYSTERESIS = {
+  scoreMargin: 8,
+  minDwellSec: 6,
+  dbmHysteresis: 4,
+  emergencyFloorDbm: -108,
+  recoveryConfirmTicks: 2,
+  maxHandoversPerMin: 6,
+};
+
+export const HYSTERESIS_PRESETS = [
+  {
+    id: 'aggressive',
+    label: 'Aggressive',
+    note: 'Fastest throughput chasing',
+    config: {
+      scoreMargin: 3,
+      minDwellSec: 2,
+      dbmHysteresis: 1,
+      emergencyFloorDbm: -102,
+      recoveryConfirmTicks: 1,
+      maxHandoversPerMin: 12,
+    },
+  },
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    note: 'Default corridor tuning',
+    config: DEFAULT_HYSTERESIS,
+  },
+  {
+    id: 'highway-lock',
+    label: 'Highway Lock',
+    note: 'Suppresses tower ping-pong',
+    config: {
+      scoreMargin: 14,
+      minDwellSec: 12,
+      dbmHysteresis: 7,
+      emergencyFloorDbm: -112,
+      recoveryConfirmTicks: 3,
+      maxHandoversPerMin: 4,
+    },
+  },
+  {
+    id: 'safety-first',
+    label: 'Safety First',
+    note: 'Early failover on decay',
+    config: {
+      scoreMargin: 10,
+      minDwellSec: 5,
+      dbmHysteresis: 3,
+      emergencyFloorDbm: -100,
+      recoveryConfirmTicks: 2,
+      maxHandoversPerMin: 8,
+    },
+  },
+] as const;
+
+export const DEFAULT_HANDOVER_METRICS = {
+  totalHandovers: 0,
+  suppressedFlaps: 0,
+  totalDowntimeMs: 0,
+  lastGapMs: 0,
+  lastSwitchAtMs: null as number | null,
+};
+
 export const ECOSYSTEM_REFERENCES = [
   {
     name: 'Google Fi',
@@ -254,6 +349,8 @@ export function createInitialState(): PersistedMultiverseState {
       deliveredVia: 'Multiverse Primary MVNO',
       retryCount: 1,
       lastUpdated: ts,
+      backoffDelaySec: 5,
+      nextRetryAtMs: null,
       attempts: [
         {
           timestamp: ts,
@@ -279,15 +376,21 @@ export function createInitialState(): PersistedMultiverseState {
   ];
 
   return {
-    version: 1,
+    version: 2,
     corridorId: 'mountain-pass',
+    routeProgressIdx: 2,
+    routePlaybackActive: false,
     skyObstruction: 'mountain-canyon',
     activeDisruptions: ['rural-deadzone'],
     batteryPct: 68,
     policyWeights: DEFAULT_POLICY_WEIGHTS,
     guardrails: DEFAULT_GUARDRAILS,
+    hysteresis: DEFAULT_HYSTERESIS,
+    handoverMetrics: DEFAULT_HANDOVER_METRICS,
     activeEsimId: 'mvno-primary',
     internetOverrideOffline: false,
+    watchdogIntervalSec: 0,
+    lastCheckInAtMs: Date.now(),
     meshNodes: INITIAL_MESH_NODES,
     meshDispatches: initialDispatches,
     alerts: initialAlerts,

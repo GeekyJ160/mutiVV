@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import { AlertQueueDrawer } from './components/AlertQueueDrawer';
+import { DriveModeOverlay } from './components/DriveModeOverlay';
 import { EsimView } from './components/EsimView';
 import { MeshView } from './components/MeshView';
 import { NetworkAiView } from './components/NetworkAiView';
@@ -17,10 +18,14 @@ import type { LayerView } from './types/multiverse';
 export default function App() {
   const [activeView, setActiveView] = useState<LayerView>('smart-connect');
   const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
+  const [driveModeOpen, setDriveModeOpen] = useState(false);
 
   const store = useMultiverseStore();
   const inTunnel = store.state.activeDisruptions.includes('tunnel-loss');
   const satTransport = store.transports.find((t) => t.id === 'satellite-leo');
+  const routeProgressPct = Math.round(
+    (store.state.routeProgressIdx / Math.max(1, store.activeCorridor.waypoints.length - 1)) * 100
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#07090E] text-[#EEF2F7]">
@@ -35,23 +40,33 @@ export default function App() {
         {activeView === 'smart-connect' && (
           <SmartConnectView
             activeCorridor={store.activeCorridor}
+            activeWaypoint={store.activeWaypoint}
+            routeProgressIdx={store.state.routeProgressIdx}
+            routePlaybackActive={store.state.routePlaybackActive}
             activeDisruptions={store.state.activeDisruptions}
             batteryPct={store.state.batteryPct}
             internetOverrideOffline={store.state.internetOverrideOffline}
             policyWeights={store.state.policyWeights}
             guardrails={store.state.guardrails}
+            hysteresis={store.state.hysteresis}
+            hysteresisStatus={store.hysteresisStatus}
+            handoverMetrics={store.state.handoverMetrics}
             transports={store.transports}
             activeTransport={store.activeTransport}
             history={store.history}
             eventLog={store.state.eventLog}
             simPaused={store.simPaused}
             onTogglePause={() => store.setSimPaused((p) => !p)}
+            onToggleRoutePlayback={store.toggleRoutePlayback}
+            onJumpToWaypoint={store.jumpToWaypoint}
             onSelectCorridor={store.selectCorridor}
             onToggleDisruption={store.toggleDisruption}
             onSetBatteryPct={store.setBatteryPct}
             onSetPolicyWeights={store.setPolicyWeights}
+            onSetHysteresis={store.setHysteresis}
             onToggleGuardrail={store.toggleGuardrail}
             onToggleInternetOffline={store.toggleInternetOffline}
+            onEnterDriveMode={() => setDriveModeOpen(true)}
           />
         )}
 
@@ -89,6 +104,12 @@ export default function App() {
 
         {activeView === 'network-ai' && (
           <NetworkAiView
+            corridorName={store.activeCorridor.name}
+            routeProgressPct={routeProgressPct}
+            hysteresis={store.state.hysteresis}
+            handoverMetrics={store.state.handoverMetrics}
+            eventLog={store.state.eventLog}
+            alerts={store.state.alerts}
             snapshots={store.state.snapshots}
             aiReports={store.state.aiReports}
             aiChat={store.state.aiChat}
@@ -108,13 +129,22 @@ export default function App() {
           <p>
             Multiverse AI · Simulated carrier telemetry saved locally in your browser.
           </p>
-          <button
-            type="button"
-            onClick={store.resetAllData}
-            className="text-[#8A96A8] hover:text-[#EEF2F7] underline underline-offset-4 cursor-pointer transition-colors"
-          >
-            Reset local data
-          </button>
+          <div className="flex items-center gap-5">
+            <button
+              type="button"
+              onClick={() => setDriveModeOpen(true)}
+              className="text-[#8A96A8] hover:text-[#EEF2F7] underline underline-offset-4 cursor-pointer transition-colors"
+            >
+              Drive Mode
+            </button>
+            <button
+              type="button"
+              onClick={store.resetAllData}
+              className="text-[#8A96A8] hover:text-[#EEF2F7] underline underline-offset-4 cursor-pointer transition-colors"
+            >
+              Reset local data
+            </button>
+          </div>
         </div>
       </footer>
 
@@ -122,12 +152,35 @@ export default function App() {
         open={alertDrawerOpen}
         onClose={() => setAlertDrawerOpen(false)}
         alerts={store.state.alerts}
+        nowMs={store.nowMs}
         internetAvailable={store.internetAvailable}
         satelliteSmsReady={store.satelliteSmsReady}
-        activeCorridorNote={store.activeCorridor.mileageNote}
+        activeCorridorNote={`${store.activeWaypoint.mileLabel} · ${store.activeWaypoint.landmark}`}
+        watchdogIntervalSec={store.state.watchdogIntervalSec}
+        watchdogRemainingSec={store.watchdogRemainingSec}
+        onSetWatchdogInterval={store.setWatchdogInterval}
+        onCheckInSafe={store.checkInSafeNow}
         onEnqueueAlert={store.enqueueGuardianAlert}
         onRetryAlert={store.retryAlertNow}
         onClearDelivered={store.clearDeliveredAlerts}
+      />
+
+      <DriveModeOverlay
+        open={driveModeOpen}
+        onClose={() => setDriveModeOpen(false)}
+        activeCorridor={store.activeCorridor}
+        activeWaypoint={store.activeWaypoint}
+        routeProgressIdx={store.state.routeProgressIdx}
+        routePlaybackActive={store.state.routePlaybackActive}
+        activeTransport={store.activeTransport}
+        internetAvailable={store.internetAvailable}
+        satelliteSmsReady={store.satelliteSmsReady}
+        batteryPct={store.state.batteryPct}
+        pendingAlertCount={store.pendingAlertCount}
+        watchdogRemainingSec={store.watchdogRemainingSec}
+        onToggleRoutePlayback={store.toggleRoutePlayback}
+        onCheckInSafe={store.checkInSafeNow}
+        onEnqueueAlert={store.enqueueGuardianAlert}
       />
     </div>
   );

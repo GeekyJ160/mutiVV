@@ -1,13 +1,24 @@
 import { useState } from 'react';
-import { AlertTriangle, Camera, Send, Sliders, Sparkles } from 'lucide-react';
+import { AlertTriangle, Camera, Download, ExternalLink, Globe, Send, Sliders, Sparkles } from 'lucide-react';
 import type {
   AiChatTurn,
   AiDiagnosticResult,
+  GuardianAlert,
+  HandoverMetrics,
+  HysteresisConfig,
+  NetworkEventLog,
   PolicyWeights,
   TelemetrySnapshot,
 } from '../types/multiverse';
+import { exportEventsCsv, exportFullDiagnosticsJson } from '../utils/exportReports';
 
 interface NetworkAiViewProps {
+  corridorName: string;
+  routeProgressPct: number;
+  hysteresis: HysteresisConfig;
+  handoverMetrics: HandoverMetrics;
+  eventLog: NetworkEventLog[];
+  alerts: GuardianAlert[];
   snapshots: TelemetrySnapshot[];
   aiReports: AiDiagnosticResult[];
   aiChat: AiChatTurn[];
@@ -29,6 +40,12 @@ function nowTime() {
 }
 
 export function NetworkAiView({
+  corridorName,
+  routeProgressPct,
+  hysteresis,
+  handoverMetrics,
+  eventLog,
+  alerts,
   snapshots,
   aiReports,
   aiChat,
@@ -44,6 +61,7 @@ export function NetworkAiView({
   const [appliedReportId, setAppliedReportId] = useState<string | null>(null);
 
   const [question, setQuestion] = useState('');
+  const [useSearch, setUseSearch] = useState(true);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
 
@@ -115,6 +133,7 @@ export function NetworkAiView({
           question: cleanQ,
           snapshot: snapshots[0] ?? null,
           history: aiChat.slice(-6),
+          useSearch,
         }),
       });
       const data = await response.json();
@@ -127,6 +146,7 @@ export function NetworkAiView({
           role: 'assistant',
           text: String(data.answer ?? ''),
           timestamp: nowTime(),
+          sources: Array.isArray(data.sources) ? data.sources : [],
         },
       ]);
     } catch (err) {
@@ -158,6 +178,34 @@ export function NetworkAiView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              exportFullDiagnosticsJson({
+                corridorName,
+                routeProgressPct,
+                policyWeights: currentPolicyWeights,
+                hysteresis,
+                handoverMetrics,
+                snapshots,
+                aiReports,
+                eventLog,
+                alerts,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-sm border border-[#1E293B] bg-[#0B0E17] px-3 py-2 text-xs font-medium text-[#EEF2F7] hover:border-amber-500/60 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export JSON
+          </button>
+          <button
+            type="button"
+            onClick={() => exportEventsCsv(eventLog)}
+            className="inline-flex items-center gap-1.5 rounded-sm border border-[#1E293B] bg-[#0B0E17] px-3 py-2 text-xs font-medium text-[#EEF2F7] hover:border-amber-500/60 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Events CSV
+          </button>
           <button
             type="button"
             onClick={() => onCaptureSnapshot()}
@@ -349,35 +397,50 @@ export function NetworkAiView({
 
         {/* Right: Follow-up Diagnostic Thread */}
         <section className="flex flex-col border border-[#1E293B] bg-[#0B0E17] lg:col-span-5 min-h-[460px]">
-          <div className="flex items-center justify-between border-b border-[#1E293B] px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] px-4 py-3">
             <div>
               <h2 className="font-display text-sm font-semibold text-[#EEF2F7]">
                 Field Diagnostics Thread
               </h2>
               <p className="text-[11px] text-[#8A96A8]">
-                Grounded in your latest captured telemetry snapshot
+                Grounded in captured telemetry {useSearch ? '· Live web search on' : '· Telemetry only'}
               </p>
             </div>
-            {aiChat.length > 0 && (
+            <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={onClearChat}
-                className="text-[11px] text-[#8A96A8] hover:text-[#EEF2F7] cursor-pointer whitespace-nowrap shrink-0"
+                onClick={() => setUseSearch((s) => !s)}
+                className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  useSearch
+                    ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-300'
+                    : 'border-[#1E293B] bg-[#101520] text-[#8A96A8]'
+                }`}
               >
-                Clear
+                <Globe className="h-3 w-3" />
+                Web Search {useSearch ? 'On' : 'Off'}
               </button>
-            )}
+              {aiChat.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearChat}
+                  className="text-[11px] text-[#8A96A8] hover:text-[#EEF2F7] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
             {aiChat.length === 0 ? (
               <div className="space-y-3 text-xs text-[#8A96A8]">
-                <p>Ask practical questions about switching, MVNO planning, Android limits, or dead-zone recovery.</p>
+                <p>Ask practical questions about switching, live carrier status, MVNO planning, or dead-zone recovery.</p>
                 <div className="space-y-2">
                   {[
-                    'Why is satellite draining my battery faster in a canyon?',
+                    'Latest T-Satellite Starlink coverage and pricing updates',
+                    'Current I-80 Donner Pass road advisories and conditions',
+                    'Open5GS vs Magma private LTE core status for fleet yards',
                     'How should GuardianOS retry an emergency alert without false delivery?',
-                    'When does a private Open5GS yard core beat public 5G?',
                   ].map((prompt) => (
                     <button
                       key={prompt}
@@ -407,6 +470,25 @@ export function NetworkAiView({
                   <p className="text-xs leading-relaxed text-[#EEF2F7] whitespace-pre-wrap">
                     {turn.text}
                   </p>
+                  {turn.sources && turn.sources.length > 0 && (
+                    <div className="mt-2.5 border-t border-[#1E293B]/80 pt-2 space-y-1">
+                      <p className="text-[10px] text-[#627084]">Web sources</p>
+                      <div className="flex flex-col gap-1">
+                        {turn.sources.map((src) => (
+                          <a
+                            key={src.url}
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-[11px] text-cyan-400 hover:text-cyan-300 underline underline-offset-2 truncate"
+                          >
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{src.title || src.url}</span>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))
             )}

@@ -60,6 +60,15 @@ export type DisruptionId =
   | 'yard-wifi-range'
   | 'rural-deadzone';
 
+export interface CorridorWaypoint {
+  mileLabel: string;
+  landmark: string;
+  coverageQuality: 'good' | 'degraded' | 'deadzone';
+  disruptions: DisruptionId[];
+  skyObstruction: SkyObstruction;
+  note: string;
+}
+
 export interface CorridorScenario {
   id: string;
   name: string;
@@ -70,18 +79,62 @@ export interface CorridorScenario {
   batteryPct: number;
   activeDisruptions: DisruptionId[];
   meshDensity: number; // 1..5 active neighbor tendency
+  waypoints: CorridorWaypoint[];
+}
+
+export interface HysteresisConfig {
+  scoreMargin: number; // 0..25 pts required for challenger to beat active
+  minDwellSec: number; // 0..20s hold before allowing another non-critical switch
+  dbmHysteresis: number; // 0..15 dBm minimum signal improvement for non-emergency switch
+  emergencyFloorDbm: number; // -120..-90 dBm floor triggering immediate failover bypass
+  recoveryConfirmTicks: number; // 1..5 consecutive ticks (TTT) before committing switch
+  maxHandoversPerMin: number; // 1..12 max handovers per 60s sliding window
+}
+
+export interface HysteresisLiveStatus {
+  gateState:
+    | 'stable'
+    | 'margin-blocked'
+    | 'dbm-blocked'
+    | 'dwell-blocked'
+    | 'ttt-pending'
+    | 'rate-limited'
+    | 'emergency-bypass';
+  challengerName: string | null;
+  scoreDelta: number;
+  dbmDelta: number;
+  dwellRemainingSec: number;
+  tttCount: number;
+  tttTarget: number;
+  handoversLastMin: number;
+}
+
+export interface HandoverMetrics {
+  totalHandovers: number;
+  suppressedFlaps: number;
+  totalDowntimeMs: number;
+  lastGapMs: number;
+  lastSwitchAtMs: number | null;
 }
 
 export interface SignalSample {
   tick: number;
   timestamp: string;
   activeTransportId: TransportId | null;
+  activeTransportName: string;
+  waypointLabel: string;
   downMbps: number;
   latencyMs: number;
   signalDbm: number;
   primary5gMbps: number;
   partnerLteMbps: number;
   satMbps: number;
+  primary5gDbm: number;
+  partnerLteDbm: number;
+  satDbm: number;
+  yardCoreDbm: number;
+  heliumDbm: number;
+  handoverFrom?: string;
 }
 
 export interface NetworkEventLog {
@@ -94,7 +147,9 @@ export interface NetworkEventLog {
     | 'onUnavailable'
     | 'handover'
     | 'esimSwitch'
-    | 'alertQueue';
+    | 'alertQueue'
+    | 'flapSuppressed'
+    | 'routeSegment';
   transportName: string;
   summary: string;
   severity: 'info' | 'warn' | 'error' | 'ok';
@@ -164,6 +219,9 @@ export interface GuardianAlert {
   retryCount: number;
   attempts: AlertAttempt[];
   lastUpdated: string;
+  backoffDelaySec: number;
+  nextRetryAtMs: number | null;
+  escalated?: boolean;
 }
 
 export interface TelemetrySnapshot {
@@ -214,23 +272,35 @@ export interface AiDiagnosticResult {
   actionSteps: string[];
 }
 
+export interface AiChatSource {
+  url: string;
+  title?: string;
+}
+
 export interface AiChatTurn {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   timestamp: string;
+  sources?: AiChatSource[];
 }
 
 export interface PersistedMultiverseState {
   version: number;
   corridorId: string;
+  routeProgressIdx: number;
+  routePlaybackActive: boolean;
   skyObstruction: SkyObstruction;
   activeDisruptions: DisruptionId[];
   batteryPct: number;
   policyWeights: PolicyWeights;
   guardrails: PolicyGuardrails;
+  hysteresis: HysteresisConfig;
+  handoverMetrics: HandoverMetrics;
   activeEsimId: string;
   internetOverrideOffline: boolean;
+  watchdogIntervalSec: number; // 0 = off, 15/30/60 demo seconds
+  lastCheckInAtMs: number;
   meshNodes: MeshNode[];
   meshDispatches: MeshDispatch[];
   alerts: GuardianAlert[];

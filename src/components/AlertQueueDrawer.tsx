@@ -1,14 +1,20 @@
 import { useState } from 'react';
-import { RefreshCw, Send, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Download, RefreshCw, Send, Trash2, X } from 'lucide-react';
 import type { AlertPriority, GuardianAlert } from '../types/multiverse';
+import { exportAlertsCsv } from '../utils/exportReports';
 
 interface AlertQueueDrawerProps {
   open: boolean;
   onClose: () => void;
   alerts: GuardianAlert[];
+  nowMs: number;
   internetAvailable: boolean;
   satelliteSmsReady: boolean;
   activeCorridorNote: string;
+  watchdogIntervalSec: number;
+  watchdogRemainingSec: number | null;
+  onSetWatchdogInterval: (sec: number) => void;
+  onCheckInSafe: () => void;
   onEnqueueAlert: (payload: {
     priority: AlertPriority;
     message: string;
@@ -44,9 +50,14 @@ export function AlertQueueDrawer({
   open,
   onClose,
   alerts,
+  nowMs,
   internetAvailable,
   satelliteSmsReady,
   activeCorridorNote,
+  watchdogIntervalSec,
+  watchdogRemainingSec,
+  onSetWatchdogInterval,
+  onCheckInSafe,
   onEnqueueAlert,
   onRetryAlert,
   onClearDelivered,
@@ -116,6 +127,51 @@ export function AlertQueueDrawer({
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* Missed-checkin watchdog strip */}
+        <div className="border-b border-[#1E293B] bg-[#0E131D] px-5 py-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-medium text-[#EEF2F7]">
+                Missed-Checkin Escalation Watchdog
+              </p>
+              <p className="text-[11px] text-[#8A96A8]">
+                {watchdogRemainingSec !== null
+                  ? `Next check-in due in ${watchdogRemainingSec}s (demo timer)`
+                  : 'Off — select a demo interval to test auto-escalation'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onCheckInSafe}
+              className="inline-flex items-center gap-1.5 rounded-sm border border-emerald-500/60 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Check In Safe
+            </button>
+          </div>
+          <div className="flex items-center gap-1">
+            {[
+              { sec: 0, label: 'Off' },
+              { sec: 15, label: '15s' },
+              { sec: 30, label: '30s' },
+              { sec: 60, label: '60s' },
+            ].map((opt) => (
+              <button
+                key={opt.sec}
+                type="button"
+                onClick={() => onSetWatchdogInterval(opt.sec)}
+                className={`px-2.5 py-1 text-[11px] font-mono rounded-sm cursor-pointer transition-colors ${
+                  watchdogIntervalSec === opt.sec
+                    ? 'bg-amber-500 text-[#07090E] font-semibold'
+                    : 'bg-[#161D2B] text-[#8A96A8] hover:text-[#EEF2F7]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Compose form */}
@@ -206,14 +262,24 @@ export function AlertQueueDrawer({
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={onClearDelivered}
-            className="inline-flex items-center gap-1.5 text-xs text-[#8A96A8] hover:text-[#EEF2F7] cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Clear delivered
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => exportAlertsCsv(alerts)}
+              className="inline-flex items-center gap-1.5 text-xs text-[#8A96A8] hover:text-[#EEF2F7] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={onClearDelivered}
+              className="inline-flex items-center gap-1.5 text-xs text-[#8A96A8] hover:text-[#EEF2F7] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear delivered
+            </button>
+          </div>
         </div>
 
         {/* Queue list */}
@@ -229,6 +295,10 @@ export function AlertQueueDrawer({
             filtered.map((alert) => {
               const meta = stateMeta(alert.state);
               const isPending = alert.state !== 'Acknowledged (Delivered)';
+              const retryInSec =
+                isPending && alert.nextRetryAtMs !== null
+                  ? Math.max(0, Math.ceil((alert.nextRetryAtMs - nowMs) / 1000))
+                  : null;
               return (
                 <article key={alert.id} className="px-5 py-4 space-y-2.5 hover:bg-[#101520]/60 transition-colors">
                   <div className="flex items-start justify-between gap-3">
@@ -238,7 +308,9 @@ export function AlertQueueDrawer({
                           {meta.glyph} {meta.label}
                         </span>
                         <span aria-hidden="true" className="text-[#627084]">·</span>
-                        <span className="text-[#EEF2F7] font-medium">{alert.priority}</span>
+                        <span className="text-[#EEF2F7] font-medium">
+                          {alert.escalated ? `Escalated · ${alert.priority}` : alert.priority}
+                        </span>
                         <span aria-hidden="true" className="text-[#627084]">·</span>
                         <span className="font-mono tabular-nums text-[#8A96A8]">{alert.createdAt}</span>
                       </div>
@@ -251,6 +323,14 @@ export function AlertQueueDrawer({
                         <span className="font-mono tabular-nums">
                           {alert.retryCount} attempt{alert.retryCount === 1 ? '' : 's'}
                         </span>
+                        {retryInSec !== null && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums text-amber-400">
+                              Retry in {retryInSec}s (backoff {alert.backoffDelaySec}s)
+                            </span>
+                          </>
+                        )}
                         {alert.deliveredVia && (
                           <>
                             <span aria-hidden="true">·</span>
