@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Chakra Petch", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-cab-canvas: #07090e;
+  --color-cab-stage: #0b0e17;
+  --color-cab-panel: #101520;
+  --color-cab-elevated: #161d2b;
+  --color-cab-line: #1e293b;
+  --color-cab-line-strong: #2c3b52;
+  --color-cab-text: #eef2f7;
+  --color-cab-muted: #8a96a8;
+  --color-cab-dim: #627084;
+  --color-cab-amber: #f59e0b;
+  --color-cab-cyan: #06b6d4;
+  --color-cab-emerald: #10b981;
+  --color-cab-crimson: #ef4444;
+}
+
+@layer base {
+  html {
+    background-color: #07090e;
+    color: #eef2f7;
+    font-family: var(--font-sans);
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #07090e;
+    letter-spacing: 0.01em;
+  }
+
+  /* Calibrated dark scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0b0e17;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #1e293b;
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #2c3b52;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom precision range slider */
+input[type="range"].cab-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  background: #1e293b;
+  border-radius: 2px;
+  outline: none;
+}
+
+input[type="range"].cab-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: #f59e0b;
+  border: 1px solid #07090e;
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].cab-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+input[type="range"].cab-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px #07090e, 0 0 0 4px #f59e0b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
