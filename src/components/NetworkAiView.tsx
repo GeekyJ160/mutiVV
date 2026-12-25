@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, Camera, Download, ExternalLink, Globe, Send, Sliders, Sparkles } from 'lucide-react';
+import { AlertTriangle, Camera, Download, ExternalLink, Globe, Send, Server, Sliders, Sparkles } from 'lucide-react';
 import type {
   AiChatTurn,
   AiDiagnosticResult,
@@ -11,6 +11,14 @@ import type {
   TelemetrySnapshot,
 } from '../types/multiverse';
 import { exportEventsCsv, exportFullDiagnosticsJson } from '../utils/exportReports';
+import {
+  buildOfflineAnswer,
+  buildOfflineDiagnosis,
+  getAiApiBaseUrl,
+  isNativeAndroidOrIos,
+  setAiApiBaseUrl,
+  shouldAttemptLiveBackend,
+} from '../utils/offlineAi';
 
 interface NetworkAiViewProps {
   corridorName: string;
@@ -58,6 +66,13 @@ export function NetworkAiView({
 }: NetworkAiViewProps) {
   const [diagnosing, setDiagnosing] = useState(false);
   const [diagError, setDiagError] = useState<string | null>(null);
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(
+    isNativeAndroidOrIos() && !getAiApiBaseUrl()
+      ? 'Running in standalone Android mode with On-Device Analysis. Configure a Backend URL for live Gemini AI.'
+      : null
+  );
+  const [showBackendConfig, setShowBackendConfig] = useState(false);
+  const [backendUrlInput, setBackendUrlInput] = useState(() => getAiApiBaseUrl());
   const [appliedReportId, setAppliedReportId] = useState<string | null>(null);
 
   const [question, setQuestion] = useState('');
@@ -70,9 +85,15 @@ export function NetworkAiView({
   const handleAnalyzeNow = async (existingSnapshot?: TelemetrySnapshot) => {
     setDiagError(null);
     setDiagnosing(true);
+    const snap = existingSnapshot ?? onCaptureSnapshot();
     try {
-      const snap = existingSnapshot ?? onCaptureSnapshot();
-      const response = await fetch('/api/ai/diagnose', {
+      if (!shouldAttemptLiveBackend()) {
+        onSaveReport(buildOfflineDiagnosis(snap, currentPolicyWeights));
+        setOfflineNotice('On-Device Analysis generated locally. Add a Backend URL to use live Gemini AI.');
+        return;
+      }
+      const apiBase = getAiApiBaseUrl();
+      const response = await fetch(`${apiBase}/api/ai/diagnose`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -101,9 +122,12 @@ export function NetworkAiView({
         hardwareConstraints: d.hardwareConstraints ?? [],
         actionSteps: d.actionSteps ?? [],
       };
+      setOfflineNotice(null);
       onSaveReport(report);
     } catch (err) {
-      setDiagError(err instanceof Error ? err.message : 'Unable to reach Gemini Network AI endpoint.');
+      const reason = err instanceof Error ? err.message : 'Unable to reach Gemini Network AI endpoint.';
+      onSaveReport(buildOfflineDiagnosis(snap, currentPolicyWeights));
+      setOfflineNotice(`Live Gemini endpoint unavailable (${reason}). Generated On-Device Analysis instead.`);
     } finally {
       setDiagnosing(false);
     }
@@ -126,7 +150,20 @@ export function NetworkAiView({
     onAppendChat([userTurn]);
 
     try {
-      const response = await fetch('/api/ai/ask', {
+      if (!shouldAttemptLiveBackend()) {
+        onAppendChat([
+          {
+            id: `chat-a-${Date.now()}`,
+            role: 'assistant',
+            text: buildOfflineAnswer(cleanQ, snapshots[0] ?? null),
+            timestamp: nowTime(),
+            sources: [],
+          },
+        ]);
+        return;
+      }
+      const apiBase = getAiApiBaseUrl();
+      const response = await fetch(`${apiBase}/api/ai/ask`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -140,6 +177,7 @@ export function NetworkAiView({
       if (!response.ok) {
         throw new Error(data?.error || 'Network AI question failed.');
       }
+      setOfflineNotice(null);
       onAppendChat([
         {
           id: `chat-a-${Date.now()}`,
@@ -150,7 +188,17 @@ export function NetworkAiView({
         },
       ]);
     } catch (err) {
-      setAskError(err instanceof Error ? err.message : 'Unable to reach Gemini Network AI endpoint.');
+      const reason = err instanceof Error ? err.message : 'Unable to reach Gemini Network AI endpoint.';
+      onAppendChat([
+        {
+          id: `chat-a-${Date.now()}`,
+          role: 'assistant',
+          text: buildOfflineAnswer(cleanQ, snapshots[0] ?? null),
+          timestamp: nowTime(),
+          sources: [],
+        },
+      ]);
+      setOfflineNotice(`Live Gemini endpoint unavailable (${reason}). Answered with On-Device Analysis.`);
     } finally {
       setAsking(false);
     }
@@ -208,6 +256,14 @@ export function NetworkAiView({
           </button>
           <button
             type="button"
+            onClick={() => setShowBackendConfig((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-sm border border-[#1E293B] bg-[#0B0E17] px-3 py-2 text-xs font-medium text-[#EEF2F7] hover:border-amber-500/60 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            <Server className="h-3.5 w-3.5" />
+            AI Backend
+          </button>
+          <button
+            type="button"
             onClick={() => onCaptureSnapshot()}
             className="inline-flex items-center gap-2 rounded-sm border border-[#2C3B52] bg-[#101520] px-3.5 py-2 text-xs font-medium text-[#EEF2F7] hover:border-amber-500/60 cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
@@ -225,6 +281,54 @@ export function NetworkAiView({
           </button>
         </div>
       </div>
+
+      {showBackendConfig && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setAiApiBaseUrl(backendUrlInput);
+            setOfflineNotice(
+              backendUrlInput.trim()
+                ? null
+                : 'Backend URL cleared. Using On-Device Analysis until a server URL is configured.'
+            );
+            setShowBackendConfig(false);
+          }}
+          className="border border-[#1E293B] bg-[#101520] p-4 flex flex-col gap-3 sm:flex-row sm:items-end"
+        >
+          <div className="flex-1 min-w-0">
+            <label htmlFor="ai-backend-url" className="block text-xs font-medium text-[#EEF2F7]">
+              Live Gemini Backend URL (optional)
+            </label>
+            <p className="mt-0.5 text-[11px] text-[#8A96A8]">
+              Point the Android app at a hosted Multiverse AI Express server (e.g. https://your-server.example.com). Leave blank for On-Device Analysis.
+            </p>
+            <input
+              id="ai-backend-url"
+              type="url"
+              value={backendUrlInput}
+              onChange={(e) => setBackendUrlInput(e.target.value)}
+              placeholder="https://your-multiverse-server.example.com"
+              className="mt-2 w-full rounded-sm border border-[#1E293B] bg-[#0B0E17] px-3 py-2 text-xs text-[#EEF2F7] placeholder:text-[#627084] focus:border-amber-500 focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="submit"
+              className="rounded-sm bg-amber-500 px-3.5 py-2 text-xs font-semibold text-[#07090E] hover:bg-amber-400 cursor-pointer"
+            >
+              Save URL
+            </button>
+          </div>
+        </form>
+      )}
+
+      {offlineNotice && (
+        <div role="status" className="border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex items-start gap-2.5">
+          <Server className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
+          <p>{offlineNotice}</p>
+        </div>
+      )}
 
       {diagError && (
         <div role="alert" className="border border-red-500/60 bg-red-500/10 px-4 py-3 text-xs text-red-200 flex items-start gap-2.5">

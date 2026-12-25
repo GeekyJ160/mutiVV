@@ -33,6 +33,9 @@
     min-height: 100vh;
     background-color: #07090e;
     letter-spacing: 0.01em;
+    overscroll-behavior-y: none;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
   }
 
   /* Calibrated dark scrollbars */

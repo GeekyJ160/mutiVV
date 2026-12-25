@@ -18,6 +18,19 @@ function escapeCsvCell(value: string | number | boolean | null | undefined): str
 
 function triggerDownload(filename: string, content: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      const file = new File([blob], filename, { type: mimeType });
+      if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+        void navigator.share({ title: filename, files: [file] }).catch(() => {});
+        return;
+      }
+    } catch {
+      // fall through to standard anchor download
+    }
+  }
+
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

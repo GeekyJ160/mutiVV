@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Multiverse AI</string>
+    <string name="title_activity_main">Multiverse AI</string>
+    <string name="package_name">com.geekyj160.multiverseai</string>
+    <string name="custom_url_scheme">com.geekyj160.multiverseai</string>
+</resources>
