@@ -9,7 +9,8 @@ import type {
 } from '../types/multiverse';
 
 function escapeCsvCell(value: string | number | boolean | null | undefined): string {
-  const str = String(value ?? '');
+  let str = String(value ?? '');
+  if (/^[\s]*[=+@-]/.test(str)) str = "'" + str;
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -17,6 +18,8 @@ function escapeCsvCell(value: string | number | boolean | null | undefined): str
 }
 
 function triggerDownload(filename: string, content: string, mimeType: string) {
+  const bridge = (window as Window & { MultiverseConsole?: { exportReport: (name:string, content:string, mime:string)=>void } }).MultiverseConsole;
+  if (bridge) { bridge.exportReport("SIMULATION-" + filename, content, mimeType); return; }
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -47,6 +50,7 @@ export function exportFullDiagnosticsJson(payload: {
     {
       exportedAt: new Date().toISOString(),
       application: 'Multiverse AI',
+      provenance: 'SIMULATION ONLY — not observed network or real alerts',
       ...payload,
     },
     null,
@@ -62,7 +66,7 @@ export function exportEventsCsv(events: NetworkEventLog[]) {
       .map(escapeCsvCell)
       .join(',')
   );
-  const csv = [headers.join(','), ...rows].join('\n');
+  const csv = ['SIMULATION ONLY - NOT LIVE DATA',headers.join(','), ...rows].join('\n');
   triggerDownload(`multiverse-events-${dateSlug()}.csv`, csv, 'text/csv;charset=utf-8');
 }
 
@@ -95,6 +99,6 @@ export function exportAlertsCsv(alerts: GuardianAlert[]) {
       .map(escapeCsvCell)
       .join(',')
   );
-  const csv = [headers.join(','), ...rows].join('\n');
+  const csv = ['SIMULATION ONLY - NOT LIVE DATA',headers.join(','), ...rows].join('\n');
   triggerDownload(`multiverse-guardian-alerts-${dateSlug()}.csv`, csv, 'text/csv;charset=utf-8');
 }

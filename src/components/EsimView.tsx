@@ -60,7 +60,7 @@ export function EsimView({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-display text-sm font-semibold text-[#EEF2F7]">
-              Live Roaming Budget Guard
+              Demo Roaming Budget Guard
             </h2>
             <p className="text-[11px] text-[#8A96A8]">
               Demo accrual scales active throughput so you can watch cost exposure climb across partner profiles.

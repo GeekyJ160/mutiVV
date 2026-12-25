@@ -6,3 +6,12 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Local Android outputs and signing material
+.gradle/
+local.properties
+*.apk
+*.idsig
+*.jks
+*.keystore
+MultiverseAI/app/src/main/assets/console/

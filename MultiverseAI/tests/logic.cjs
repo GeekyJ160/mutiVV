@@ -1,0 +1,28 @@
+const fs=require('node:fs'),assert=require('node:assert/strict'),vm=require('node:vm'),path=require('node:path');
+const html=fs.readFileSync(path.resolve(__dirname,'../app/src/main/assets/index.html'),'utf8');
+const code=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+new vm.Script(code); // syntax check entire client
+const start=code.indexOf('function eligibleNetworks('),end=code.indexOf('function make(');
+const ctx=vm.createContext({navigator:{onLine:true}});
+vm.runInContext(code.slice(start,end),ctx);
+const wifi={id:'1',name:'Wi-Fi',validated:true,metered:false,active:true,down:8000};
+const cell={id:'2',name:'Cellular',validated:true,metered:true,active:false,down:100000};
+const captive={id:'3',name:'Wi-Fi',validated:false,captive:true,down:1000000};
+assert.equal(ctx.rankNetworks([wifi,cell,captive],'balanced')[0].id,'1');
+assert.equal(ctx.rankNetworks([wifi,cell,captive],'data')[0].id,'1');
+assert.equal(ctx.rankNetworks([wifi,cell,captive],'speed')[0].id,'2');
+assert.equal(ctx.rankNetworks([wifi,cell,captive],'speed').length,2);
+assert.equal(ctx.rankNetworks([{...cell,validated:true,captive:true}],'speed').length,0);
+assert.equal(ctx.recommendation([captive],'balanced').title,'No validated path');
+assert.match(ctx.recommendation([cell],'balanced').text,/data charges/);
+assert.match(ctx.recommendation([cell],'balanced').text,/no switch/);
+assert.equal(ctx.browserSnapshot().networks.length,0);
+assert.equal(ctx.browserSnapshot().online,true);
+ctx.navigator.onLine=false;
+assert.equal(ctx.browserSnapshot().online,false);
+const vpn={id:'4',name:'VPN',active:true,validated:true,metered:false,down:0};
+assert.equal(ctx.rankNetworks([{...wifi,active:false},cell,vpn],'speed')[0].id,'4');
+assert.equal(ctx.rankNetworks([wifi,cell,{...vpn,validated:false}],'speed').length,0);
+assert.match(html,/delivery is not confirmed/i);
+assert.match(html,/maxlength="4000"/);
+console.log('PASS: logic checks: JavaScript parsing, ranking profiles, captive portal exclusion, empty path, metered recommendation, honest browser status and continuity safeguards.');

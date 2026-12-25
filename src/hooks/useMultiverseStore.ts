@@ -95,7 +95,7 @@ function loadState(): PersistedMultiverseState {
         typeof parsed.lastCheckInAtMs === 'number' ? parsed.lastCheckInAtMs : Date.now(),
       alerts: migratedAlerts,
       transitionHistory:
-        Array.isArray(parsed.transitionHistory) && parsed.transitionHistory.length > 0
+        Array.isArray(parsed.transitionHistory)
           ? parsed.transitionHistory
           : seedInitialTransitionHistory(),
       predictiveConfig: {
